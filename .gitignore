@@ -1,0 +1,9 @@
+/target/
+/logs/
+/captures/
+/exports/
+/tools/usbpcap/
+/tools/*.exe
+*.log
+/docs/**/*.bmp
+/docs/**/*.zip

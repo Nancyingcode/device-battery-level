@@ -1,0 +1,16 @@
+[package]
+name = "battery-viewer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "2.4G wireless device battery viewer with one tray icon per device"
+
+[[bin]]
+name = "battery-viewer"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

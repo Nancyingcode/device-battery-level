@@ -1,0 +1,199 @@
+# 2.4G Battery Viewer
+
+任务栏（通知区）小工具：为本机的 2.4 GHz 无线设备各显示**一个独立图标**，默认通过鼠标机身、耳机耳罩的内部填充显示电量，悬浮提示可查看百分比。Rust 编写，不依赖任何第三方 crate，Win32 绑定（kernel32 / hid / setupapi / user32 / gdi32 / shell32）全部手写。
+
+## 本机实测结果
+
+| 设备 | 连接方式 | 电量来源 | 实测 |
+|---|---|---|---|
+| 罗技 G703 LIGHTSPEED | 接收器 `USB\VID_046D&PID_C539` | HID++ 2.0，特性 `0x1001`（电压） | **可读**：`0E CB` → 3787 mV → 57% |
+| 西伯利亚 K02BS（2.4G） | 接收器 `USB\VID_10D6&PID_4801` | 厂商集合 `0xFF90` / `0xFF82`（各 64 字节） | **不可读**：接收器不推送电量（证据见「K02BS 的限制」） |
+| 西伯利亚 K02BS（蓝牙） | 经典蓝牙 | Windows Hands-Free AG 节点的电量属性（SetupAPI） | **可读：50%**，与 Windows 蓝牙设备卡片一致 |
+
+G703 的电量换算说明：该接收器上的鼠标只暴露 HID++ 电压特性 `0x1001`，不提供 `0x1000`（BATTERY_LEVEL）或 `0x1004`（UNIFIED_BATTERY）。程序对返回的两个字节同时试小端/大端，只接受落在 2800–4600 mV 合理区间的那个（实测 `0E CB` 只有大端 0x0ECB=3787 mV 合理），再按单节锂电放电曲线换算成百分比，并在日志里写明用了哪种字节序与原始字节。**所以 G703 的百分比是电压估算值，不是设备上报的精确百分比。**
+
+## 构建
+
+```powershell
+pwsh -File build.ps1 build             # debug
+pwsh -File build.ps1 build --release   # release
+```
+
+本机 `link.exe` 不在 PATH，`build.ps1` 会自动把 MSVC 工具集（`VC\Tools\MSVC\14.51.36231`）与 Windows SDK（`10.0.26100.0`）挂到 `PATH`/`INCLUDE`/`LIB` 后调用 cargo。
+
+## 不弹控制台窗口
+
+二进制以 **Windows GUI 子系统**编译（`#![windows_subsystem = "windows"]`），所以双击、开机自启都**不会**出现黑色控制台窗口。
+
+- 托盘模式（默认）任何情况下都不创建控制台。
+- 命令行模式（`once` / `probe` / `listen` / `vendor-probe` / `k02bs-scan` / `bt-probe` / `icon-preview`）会先复用调用它的终端：如果父进程带有控制台就 `AttachConsole` 附着上去，没有就 `AllocConsole` 自建一个；如果标准输出已经被重定向（例如 `pwsh` 里 `$out = & battery-viewer.exe once` 捕获输出），则保留该重定向句柄，输出照常被捕获。
+- 所有输出同时写入 **exe 同目录**下的 `logs\<模式>-<时间戳>.log`（目录不可写时回退到 `%LOCALAPPDATA%\2.4G-battery-viewer\logs`），所以即使窗口没出现，日志依然可查。
+- 在 `pwsh` 里 `$out = & battery-viewer.exe once` **抓不到输出**：GUI 子系统程序是分离启动的，PowerShell 不会为它建立重定向管道。要捕获输出请用 `Start-Process -FilePath .\battery-viewer.exe -ArgumentList once -Wait -NoNewWindow -RedirectStandardOutput once.txt`，或直接读 `logs\once-*.log`。
+
+## 图标尺寸
+
+- 托盘图标默认按系统通知区尺寸渲染：先启用 Per-Monitor V2 DPI 感知，再取 `GetSystemMetrics(SM_CXSMICON)`（100% 缩放为 16 px、150% 为 24 px、200% 为 32 px）。
+- **尺寸策略（按需求定为「任务栏支持的大小」）**：渲染尺寸恒等于系统通知区格子尺寸（`GetSystemMetrics(SM_CXSMICON)`，配合 Per-Monitor V2 DPI 感知：100% 为 16 px、150% 为 24 px、200% 为 32 px）。原先用于放大源图的 `BATTERY_VIEWER_ICON_SIZE` 已移除——放大的源图只会被系统降采样，实测反而更差。
+
+- **边框固定 1 px（32 px 以上 2 px）**，所以 16 px 格子下方框和圆环都完整可见；这也修掉了实测到的退步——把源图渲染成 256 px 再交给 16 px 格子时，4 px 细边降采样后只剩 0.25 px，方框直接消失、圆环断成虚线（见 `docs/tray-icons-256.png`）。数字用 3×5 点阵：16 px 下两位数按 2 倍点阵（12×10 px）居中，三位数（100%）自动降到 1 倍以留在框内。
+- 图标物理变大只能调高系统显示缩放（设置 → 系统 → 显示 → 缩放），或改用自绘浮窗（未实现）。
+- **`device` 样式（C 方案内部填充版）就按这个上限绘制**：素材的 16 单位栅格按 `s / 16` 等比缩放到格子边长，所以 100% 缩放是 16 px、150% 是 24 px、200% 是 32 px——系统缩放越高越接近原稿。墨色跟随当前任务栏主题（只读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` 的 `SystemUsesLightTheme`，读不到按浅色处理）：浅色任务栏 `#293548`、深色任务栏 `#EDF2FA`；状态色是绿色 ≥50% / 琥珀 20–49% / 红 <20% / 灰未知。鼠标机身与耳机耳罩内部由下向上填充，填充高度就是电量比例；耳机双侧耳罩同步显示同一电量。低电量时轮廓也变红，0% 仍可识别；未知使用内部灰色短横标记。
+- `battery-viewer.exe icon-preview docs\icon-preview-sizes.bmp` 会在同一张图里渲染 16/20/24/32/40/48 px 六档（整体 4× 放大便于观察单像素），G703 和 K02BS 各含 57% / 35% / 12% / 100% / 0% / 未知六种演示状态。
+
+## 四套图标样式（`BATTERY_VIEWER_ICON_STYLE`）
+
+所有样式都用 **4×4 超采样 + 盒式降采样** 绘制，边缘是抗锯齿的（圆环、圆角矩形、圆头描边、圆头笔画数字），不再是硬像素。
+
+| 值 | 样式 | 罗技 G703 | 西伯利亚 K02BS |
+|---|---|---|---|
+| `badge` | 实心圆角徽章 + 镂空数字 | 圆角方形徽章，白色百分比 | 圆形徽章，白色百分比 |
+| `ring` | 描边仪表 + 弧长/周长度 | 圆角方框描边，百分比居中 | 圆环描边 + 圆头弧线进度 |
+| `capsule` | 圆角电池胶囊 | 横向胶囊，填充长度 = 电量 | 竖向胶囊，填充高度 = 电量 |
+| `device`（默认） | 设备内填充（C 方案） | 鼠标机身内部随电量由下向上填充 | 两侧耳罩内部同步随电量由下向上填充 |
+
+```powershell
+$env:BATTERY_VIEWER_ICON_STYLE = 'ring'   # badge | ring | capsule | device（不设置时默认 device）
+.\target\release\battery-viewer.exe
+```
+
+生成四张样式对照图（`style-1-badge.bmp` … `style-4-device.bmp`；16/20/24/32/40/48 px 六档，每张含 57% / 35% / 12% / 100% / 0% / 未知六种演示状态 × 两台设备）：
+
+```powershell
+.\target\release\battery-viewer.exe icon-styles docs
+```
+
+## 单实例与跨进程互斥
+
+- 托盘是**单实例**：第二次启动立即退出，只在日志里留一行 `another tray instance is already running; exiting`，不会出现两套图标。
+- G703 的 HID++ 通道**跨进程互斥**（命名互斥量 `Local\2.4G-battery-viewer-hidpp`，最多等 8 秒）：托盘正在轮询时再跑 `once` / `probe`，读取会排队，不会互相偷走应答报文。这一条修的是实测到的假故障——两个进程同时读同一个 HID 集合时，会出现「版本查询有应答、三个电量特性却全部查不到」，并让 57% 假性掉成「未连接」。
+
+## 运行
+
+```powershell
+target\release\battery-viewer.exe                 # 托盘模式（默认）
+target\release\battery-viewer.exe once            # 读一次并打印两台设备
+target\release\battery-viewer.exe probe           # HID++ / 厂商集合能力探测
+target\release\battery-viewer.exe listen 30       # 被动监听 K02BS 输入报文（秒）
+target\release\battery-viewer.exe vendor-probe    # 向 K02BS 厂商集合发候选帧（受控实验）
+target\release\battery-viewer.exe k02bs-scan      # K02BS 全通道诊断（描述符 / Feature / 双集合候选帧应答）
+target\release\battery-viewer.exe bt-probe        # 蓝牙侧只读取证（配对表 / devnode 属性存储 / 电量属性键）
+target\release\battery-viewer.exe icon-preview docs\icon-preview.bmp
+```
+
+托盘行为：
+
+- 两个图标：默认 `device` 样式——G703 的鼠标机身、K02BS 的双侧耳罩内部直接填充电量，悬浮提示和右键菜单显示电量详情；也可通过 `BATTERY_VIEWER_ICON_STYLE` 选择 `badge` / `ring` / `capsule` 样式
+- 颜色：≥50% 绿、20–49% 黄、<20% 红、读不到为灰
+- 左键单击立即刷新；右键菜单显示两台设备电量详情 + 立即刷新 + 退出
+- 后台每 10 秒轮询一次，轮询跑在独立线程，不阻塞消息循环
+- 日志：`logs\tray-<时间戳>.log`
+
+## Windows 隐藏了图标怎么办
+
+Windows 11 默认会把新的通知区图标折叠进「隐藏的图标」面板。要固定显示：
+
+- 设置 → 个性化 → 任务栏 → 其他系统托盘图标 → 把 `G703 LIGHTSPEED` 和 `西伯利亚 K02BS` 打开；或
+- 从任务栏溢出面板把两个图标拖到任务栏上。
+
+## 开机自启
+
+`Win+R` → 输入 `shell:startup` → 回车，把 `battery-viewer.exe` 的快捷方式放进打开的文件夹。
+
+## K02BS 的限制（如实说明）
+
+**2026-11-01 更新：蓝牙侧已实测读到 50%，与 Windows 蓝牙设备卡片一致；2.4G 接收器的原生电量协议仍未适配。** `read_k02bs()` 优先使用已连接蓝牙设备的系统电量。断开蓝牙或查询失败后，如接收器仍在位，最多保留本次程序运行期间最近读到的电量 30 分钟，并显示 `≈50%`；超时显示“不可读”。
+
+本次修正与新增证据：
+
+- 修正 `HIDP_BUTTON_CAPS` 的 FFI 布局为 Windows SDK 规定的 **72 字节**、usage 联合体偏移 **56**。旧绑定的数组步长错误，导致第二个及以后的按钮能力条目错乱，并可能使原生 API 写出缓冲区范围；已增加 ABI 回归测试。
+- `k02bs-scan` 现在会按能力表中的输入 report id 发送标准只读 `GET_REPORT(INPUT)`。本机四个集合都返回 `80 BB 00…`，返回的 report id 与请求的 `0x06` / `0x07` / `0x55` / `0x41` 均不符，已丢弃，不当作电量或有效应答。
+- `OutputReportByteLength=64` 而输出 value/button caps 为空，**不能推导出“没有输出报文”**：常量字段不会作为可解析的值/按钮字段列出。下面历史记录中“`0xFF90` 未声明输出，所以写入导致复位”及“`0xFF82` 是唯一合法厂商写路径”的因果判断撤回；该设备确实发生过掉线，但原因不能由空能力数组确定。
+- [同类 Actions 接收器的公开实测](https://github.com/Sapd/HeadsetControl/issues/594)具有相同的四集合布局，`0x55` 用于 SiXpand 命令、`0x41` 用于 OTA 数据，`55 00…` 会进入引导模式。这是其他设备的证据，仅作为停止盲猜的依据，不能直接当成 K02BS 的电量协议。
+- [官方 XHUB 支持列表](https://www.xiberia.net/h-col-181.html)当前没有 K02BS，不能假设存在可显示其电量的官方软件。只有低电量提示也不足以推导百分比；如果后来找到真实显示电量的软件，再按 `docs/usbpcap-k02bs.md` 抓包。
+
+以下保留历史实测记录；涉及上述两项输出通道判断时，以本节复核为准。
+
+已确认的事实：
+
+1. K02BS 在系统里是 `USB\VID_10D6&PID_4801`（Actions 方案），音频接口为 `MI_01`；HID 只有一个接口 `MI_00`，4 个集合：`0x000C/0x0001`（消费控制）、`0x000B/0x0001`（电话）、`0xFF90/0x0001`、`0xFF82/0x0001`（两个厂商集合，各 64 字节输入/输出）。
+2. `HidP_GetCaps` 报 `FeatureReportByteLength = 0`，两个厂商集合都没有 Feature Report；同时本机 hidclass 上 `IOCTL_HID_GET_REPORT_DESCRIPTOR` 对 4 个集合一律返回 `err=1`（ERROR_INVALID_FUNCTION），所以「描述符里也没有 Feature Report」只有 caps 级旁证，缺描述符级证据。
+3. 被动监听零报文：`listen 25`（每集合 25 秒，合计 50 秒）与 `k02bs-scan` 的 2 秒/集合窗口，两个厂商集合都没有主动推送过任何数据。
+4. 标准电话集合 `0x000B` 不是哑的：`k02bs-scan` 用 report id `0x07` 发出 3 字节帧后收到 `07 00 00 07 01 00`、`07 01 00 07 00 00`、`07 00 00 07 01 00` 三条应答，是话筒/挂机状态回声，不含电量。
+5. 厂商集合 `0xFF90` 接受输出报文，但只认 report id `0x55`：`0x00–0xFF` 逐个试写的结果是接受 1 个、被拒 `87` 252 个、`err=1` 3 个（`0x06`/`0x07`/`0x41`）。用 `0x55` 发出第一条全零载荷候选帧后，设备立刻以 `err=1167`（ERROR_DEVICE_NOT_CONNECTED）掉线并重新枚举，`0xFF82` 的通道随之变成 `err=2`；重新插拔后 7 个 PnP 节点全部恢复 `OK`。
+6. 目前未发现系统提供的电量通路：没有该耳机的 `Battery` 类节点，HID 集合里也没有 `0x06/0x20`（Battery Strength）标准用法。2026-11-01 只读复核时 USB、HID、音频节点全部正常，没有发现已配对的 K02BS 蓝牙节点。`Win32_Battery` 为空本身不能排除蓝牙电量属性。
+
+USB ETW 实测（2026-10-31，`tools/etw-usb-capture.ps1`，含只读热场 + 单设备重新枚举）：设备描述符 `bcdUSB 0x0200`、类 0/0/0、`bMaxPacketSize0 64`、VID/PID `10D6:4801`、`bcdDevice 0x1505`；配置描述符 `wTotalLength 0x00DC`、**4 个接口**、`bmAttributes 0x80`、`bMaxPower 100 mA`。
+
+- **接口 0 = HID**（class 3、subclass 0、protocol 0），2 个端点：`0x82` 中断 IN **64 B**、`0x03` 中断 OUT **64 B**，`bInterval 1`；HID 描述符 `bcdHID 0x0110`、报告描述符 **231 字节**（`wDescriptorLength 0x00E7`）。四个集合（`0x000C` / `0x000B` / `0xFF90` / `0xFF82`）都在这同一份描述符里，**report ID 空间共享**。
+- 接口 1/2/3 = UAC1 音频（AudioControl + AudioStreaming OUT + AudioStreaming IN，ISO 端点）。
+- `FeatureReportByteLength = 0` 是 `HidP_GetCaps` **从描述符算出来的**，所以「两个厂商集合没有 Feature 报文」现在是描述符级结论，不再是旁证。
+
+结论：现有证据未找到可用的电量数据，也未证明接收器一定支持私有电量查询。厂商集合的命令含义未知，**盲发已实测会让耳机掉线**。`k02bs-scan` 默认只读，遗留实验写入必须显式设 `K02BS_SCAN_WRITE=1`，不建议使用。**在没有验证数据来源前，程序不会编造电量数字。**
+
+要继续推进，可行的路径：
+
+- 向厂商索取 K02BS 电量查询协议，或先确认某个软件真的可以显示其电量，再用 Wireshark + USBPcap 抓取真实查询帧；目前没有已确认可用的软件；
+- 在耳机上按键/切换模式的同时运行 `battery-viewer.exe listen 120`：`k02bs-scan` 已证明静止时零报文，但用户操作时是否推送还没测过；
+- 若官方软件本身可用，也可由程序读取其界面/配置文件中的电量（属于间接方案，稳定性取决于官方软件版本）；
+- 不建议继续手工猜厂商帧：`0xFF90` 已用 `0x55` 的发包证明盲发会让设备掉线，代价大于收益。
+
+## 蓝牙侧的取证结论（2026-11-01，只读）
+
+已在普通权限的程序中，用 `SetupDiGetDevicePropertyW` 读到电量属性：
+
+- 节点：`BTHENUM\{0000111e-0000-1000-8000-00805f9b34fb}_LOCALMFG&0002\…\50C0F01CEFAB_C00000000`（K02BS Hands-Free AG）。
+- 属性：`{104EA319-6EE2-4701-BD47-8DDBF425BBE5}`，pid `2`，类型 `DEVPROP_TYPE_BYTE`，原始值 `0x32`，即 **50%**。
+- 连接状态：`BluetoothFindFirstDevice` / `BluetoothFindNextDevice` 返回的 `fConnected`，不发起无线搜索。
+- 证据：`target/debug/logs/bt-20261101-013243.log`、`target/debug/logs/once-20261101-013312.log`。
+
+此前“没有任何蓝牙电量通道”的判断撤回，原因有两处：节点定位只在服务 UUID 所在层匹配 MAC，漏掉 MAC 位于实例层的 Hands-Free AG 节点；直接读取注册表 `Properties` 被拒绝，不等于设备属性 API 也无法读取。无需接管 RFCOMM 或占用 Windows 的 HFP 服务。
+
+读取规则：仅接受上述属性键的单字节 `0–100`；必须确认蓝牙已连接，才能作为当前读数并刷新内存缓存。Windows 在断开后仍可能保留该属性，程序不会把它重新当作新电量。断开蓝牙或短暂读取失败时，接收器仍在位或蓝牙仍连接才可显示最近读数，标记 `≈`，最多 30 分钟。缓存仅保存在本次进程内；蓝牙已断开时重新启动程序，不会把系统里的历史值当成新值。
+
+2.4G 模式能否同时维持蓝牙电量更新，取决于耳机是否保持蓝牙链路；蓝牙断开后无法靠这条路径持续刷新 2.4G 电量。系统只提供了百分比，充电状态保持未知。
+
+## 0xFF82 厂商通道实测（k02bs-caps / k02bs-query）
+
+`k02bs-caps` 通过 `HidP_GetValueCaps` / `HidP_GetButtonCaps` 读出每个集合可解析的值/按钮字段（不包含常量字段，因此不是完整报文布局；不依赖读取原始报告描述符的 IOCTL）：
+
+| 集合 | 输入 | 输出 | Feature |
+|---|---|---|---|
+| `0x000C` 消费控制 | 3 B，id `0x06` | 无 | 无 |
+| `0x000B` 电话 | 3 B，id `0x07` | 3 B，id `0x07`（usage page `0x0008`，LED 页） | 无 |
+| `0xFF90` 厂商 | 64 B，id `0x55`（usage `0x0003`，8 位 × 63） | caps 长度 64 B，无可解析值/按钮字段；不能据此判定无输出 | 无 |
+| `0xFF82` 厂商 | 64 B，id `0x41`（usage `0x0003`） | 64 B，id `0x41`（usage `0x0004`） | 无 |
+
+这张表纠正了两条先前判断：
+
+1. `0xFF90` 的输入 id 是 `0x55`，输出能力数组为空，但 `OutputReportByteLength=64`。不能由此认定它没有输出报文，也不能把曾经的掉线归因于“写了未声明的东西”。
+2. `0xFF82` 同时有输入与输出值字段 `id=0x41`，这只能证明它具有可解析的输出字段，不能证明它就是电量通道。四个集合 `FeatureReportByteLength` 都为 0。
+
+`k02bs-query`（需 `K02BS_SCAN_WRITE=1`）只在 `0xFF82` 上按 `id=0x41` 发送 12 条候选命令（`0x00`–`0x05`、`0x10`、`0x20`、`0x30`、`0xF0`、`0xF1`、`0xFF`），每条之后读一次同集合输入并检查设备是否还在总线上。实测：12 条全部发出、**0 条应答**，设备始终在位（7 个 PnP 节点全 `OK`，扬声器/麦克风端点正常）。
+
+现状：`0xFF82` 的候选帧没有应答，不能据此确定它是电量通道。要继续实现读取，需要经验证的电量交互抓包（见 `docs/usbpcap-k02bs.md`）或厂商提供的协议。
+
+## 已知限制
+
+- G703 的百分比来自电压估算，满电附近与低电区间的误差会比中段大。
+- G703 静止一段时间后会休眠，接收器通道会短暂无应答：程序每次发现跑 2 轮、单次等 900 ms；仍然失败时保留最近一次读数并以 `≈57%` 显示（最长保留 30 分钟），不会在两台设备之间来回跳成「未连接」。
+- 托盘启动会做一次自检并写日志：图标绘制尺寸、`NIM_ADD` / `NIM_SETVERSION` 结果、HICON 创建是否成功、以及图标被折叠时的提示。程序**不写注册表、不改系统设置**，固定图标由用户自己在系统设置里打开。
+- `vendor-probe`（旧实现）那 9 个候选帧的「零应答」结论**已作废**：旧代码在 `WriteFile` 返回失败时直接跳过，帧从未离开本机，被拒的原因是首字节不是 hidclass 认的 report id。真实写入结果以 `k02bs-scan` 为准。
+- `k02bs-scan` 是当前诊断入口：打印 HID caps，尝试读取原始报告描述符，按能力表中的 report id 查询 `GET_REPORT(INPUT)`，丢弃 report id 不匹配的返回；声明了 Feature 时再查询 Feature，并被动监听 2 秒。**默认不发送输出报文**。`K02BS_SCAN_WRITE=1` 会启用遗留试写与候选帧实验，命令含义未验证，不建议使用。
+- 如果接收器整体被拔掉，程序会立刻显示「未连接」，不会用旧数据充数。
+- 接收器被拔出/重插后，程序会在下一次轮询自动重新发现通道（`[g703] cached HID++ channel stopped answering, rediscovering`）。
+- 托盘图标渲染采用 3×5 点阵数字，16 px 下最多两位数；若系统通知区图标尺寸为 32 px（高 DPI），会自动使用 2 倍点阵。
+
+## 源码结构
+
+| 文件 | 作用 |
+|---|---|
+| `src/win.rs` | 手写 Win32 绑定（HID / SetupAPI / 窗口 / 通知区 / GDI） |
+| `src/hid.rs` | HID 顶层集合枚举、报告描述符解析、输出报文写入、带超时的输入报文读取 |
+| `src/logi.rs` | HID++ 通信（0x11 长报文 + 0x10 短报文），特性/设备名查询 |
+| `src/battery.rs` | G703 电量读取（电压→百分比）、K02BS 的存在性检测、蓝牙/2.4G 仲裁与受控探测 |
+| `src/bt.rs` | 蓝牙电量：BTHPORT 配对身份、完整 devnode 匹配、SetupAPI 电量属性、蓝牙连接状态与 `bt-probe` 诊断 |
+| `src/icon.rs` | 程序绘制托盘图标（32 bpp DIB → HICON） |
+| `src/tray.rs` | 通知区窗口、双图标、右键菜单、10 秒轮询线程 |
+| `src/preview.rs` | 图标预览图导出（BMP） |
+| `src/probe.rs` | 能力探测与被动监听 |
+| `src/log.rs` / `src/util.rs` | 日志（stdout + `logs\*.log`）、UTF-16 与十六进制工具 |

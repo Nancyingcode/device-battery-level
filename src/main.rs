@@ -1,0 +1,167 @@
+#![windows_subsystem = "windows"]
+#![allow(non_snake_case, dead_code)]
+
+//! 2.4G battery viewer.
+//!
+//! The binary is a Windows GUI-subsystem application: opening it never shows a
+//! console window. Command-line modes attach to the console of the shell that
+//! started them (or allocate one) so their output stays visible.
+//!
+//! Modes:
+//!   tray (default)   notification-area icons, one per device (no console)
+//!   once             read both devices once and print the result
+//!   probe            HID++ / vendor capability probe dump
+//!   listen <secs>    passive input-report capture for the K02BS
+//!   vendor-probe     controlled vendor-frame probe for the K02BS
+//!   k02bs-scan       vendor-collection diagnostic dump for the K02BS (read-only
+//!                    unless K02BS_SCAN_WRITE=1 enables vendor writes)
+//!   k02bs-caps       parsed report capabilities (report ids, usages) per collection
+//!   k02bs-query      candidate queries on the vendor write path (needs
+//!                    K02BS_SCAN_WRITE=1); stops if the device leaves the bus
+//!   bt-probe         read-only Bluetooth evidence dump for the K02BS (pairing
+//!                    table, devnode property store, battery property key)
+//!   icon-preview     render every icon state into a BMP for visual QA
+
+macro_rules! logln {
+    ($($arg:tt)*) => {
+        $crate::log::emit(&format!($($arg)*))
+    };
+}
+
+mod battery;
+mod bt;
+mod console;
+mod hid;
+mod icon;
+mod instance;
+mod k02bs;
+mod log;
+mod logi;
+mod preview;
+mod probe;
+mod tray;
+mod util;
+mod win;
+
+/// One tray only: a second copy would duplicate both notification icons.
+const TRAY_INSTANCE: &str = "Local\\2.4G-battery-viewer-tray";
+
+fn main() {
+    let started = std::time::Instant::now();
+    let mut arguments = std::env::args().skip(1);
+    let mode = arguments.next().unwrap_or_else(|| String::from("tray"));
+    let prefix = match mode.as_str() {
+        "once" => "once",
+        "probe" => "probe",
+        "listen" => "listen",
+        "vendor-probe" => "vendor",
+        "k02bs-scan" => "k02bs",
+        "k02bs-caps" => "caps",
+        "k02bs-query" => "query",
+        "bt-probe" => "bt",
+        "icon-preview" => "preview",
+        "icon-styles" => "styles",
+        _ => "tray",
+    };
+
+    // Tray mode must stay completely silent: no console is created for it.
+    if mode != "tray" {
+        console::attach_for_cli();
+    }
+
+    if let Some(path) = log::init_default(prefix) {
+        log::console_line(&format!("LOG_FILE={path}"));
+    }
+
+    let code = match mode.as_str() {
+        "tray" => {
+            // Per-monitor DPI awareness: without it Windows reports 96 DPI and
+            // the tray icon is rendered at the wrong size on a scaled display.
+            unsafe {
+                if win::SetProcessDpiAwarenessContext(win::PER_MONITOR_AWARE_V2) == 0 {
+                    win::SetProcessDPIAware();
+                }
+            }
+            if instance::Guard::is_held(TRAY_INSTANCE) {
+                logln!("[tray] another tray instance is already running; exiting");
+                0
+            } else {
+                let _instance = instance::Guard::acquire(TRAY_INSTANCE, 0);
+                tray::run()
+            }
+        }
+        "once" => {
+            let g703 = battery::read_g703();
+            let k02bs = battery::read_k02bs();
+            logln!("G703 LIGHTSPEED : {:<10} [{}]", g703.summary(), g703.detail);
+            logln!("K02BS           : {:<10} [{}]", k02bs.summary(), k02bs.detail);
+            0
+        }
+        "probe" => {
+            probe::run();
+            0
+        }
+        "listen" => {
+            let seconds = arguments
+                .next()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(20);
+            probe::listen(seconds);
+            0
+        }
+        "vendor-probe" => {
+            let reading = battery::probe_k02bs();
+            logln!(
+                "K02BS vendor probe: {} [{}]",
+                reading.summary(),
+                reading.detail
+            );
+            0
+        }
+        "k02bs-scan" => {
+            k02bs::scan();
+            0
+        }
+        "k02bs-caps" => {
+            k02bs::caps_dump();
+            0
+        }
+        "k02bs-query" => {
+            k02bs::query();
+            0
+        }
+        "bt-probe" => {
+            bt::probe();
+            0
+        }
+        "icon-preview" => {
+            let path = arguments
+                .next()
+                .unwrap_or_else(|| String::from("docs/icon-preview.bmp"));
+            if preview::run(&path) {
+                0
+            } else {
+                1
+            }
+        }
+        "icon-styles" => {
+            let dir = arguments.next().unwrap_or_else(|| String::from("docs"));
+            if preview::run_all_styles(&dir) {
+                0
+            } else {
+                1
+            }
+        }
+        other => {
+            logln!(
+                "unknown mode '{other}'; modes: tray, once, probe, listen <secs>, vendor-probe, k02bs-scan, k02bs-caps, k02bs-query, bt-probe, icon-preview [path]"
+            );
+            2
+        }
+    };
+
+    log::console_line(&format!("elapsed={:.1}s", started.elapsed().as_secs_f64()));
+    if code != 0 {
+        std::process::exit(code);
+    }
+}

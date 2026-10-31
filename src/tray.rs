@@ -1,0 +1,325 @@
+//! Notification-area UI: one icon per device, refreshed by a polling thread.
+
+use crate::battery::{self, Reading};
+use crate::icon::{self, Glyph};
+use crate::util;
+use crate::win;
+use std::mem::size_of;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::thread;
+
+const WM_TRAY: u32 = win::WM_APP + 1;
+const WM_SNAPSHOT: u32 = win::WM_APP + 2;
+const WM_CONTEXTMENU: u32 = 0x007B;
+const NIN_SELECT: u32 = 0x0400;
+const ID_EXIT: usize = 1;
+const ID_REFRESH: usize = 100;
+const POLL_MS: u32 = 10_000;
+
+const DEVICES: [(&str, Glyph); 2] = [
+    ("G703 LIGHTSPEED", Glyph::Mouse),
+    ("西伯利亚 K02BS", Glyph::Headset),
+];
+
+static SNAPSHOT: Mutex<Option<[Reading; 2]>> = Mutex::new(None);
+static BUSY: AtomicBool = AtomicBool::new(false);
+static ICON_CACHE: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+fn icon_key(style: icon::Style, glyph: Glyph, percent: Option<u8>, charging: bool) -> u32 {
+    let shape = match glyph {
+        Glyph::Mouse => 0u32,
+        Glyph::Headset => 1u32,
+    };
+    let level = percent.map(|value| value as u32).unwrap_or(255);
+    (style.index() << 13) | (shape << 12) | (level << 3) | ((charging as u32) << 2)
+}
+
+fn icon_for(glyph: Glyph, percent: Option<u8>, charging: bool) -> win::Handle {
+    let style = icon::Style::from_env();
+    let key = icon_key(style, glyph, percent, charging);
+    if let Ok(cache) = ICON_CACHE.lock() {
+        for (cached_key, handle) in cache.iter() {
+            if *cached_key == key {
+                return *handle as win::Handle;
+            }
+        }
+    }
+    let handle = icon::build_styled(style, glyph, percent, charging);
+    if let Ok(mut cache) = ICON_CACHE.lock() {
+        cache.push((key, handle as usize));
+    }
+    handle
+}
+
+fn write_wide(destination: &mut [u16], text: &str) {
+    let mut index = 0;
+    for unit in text.encode_utf16() {
+        if index + 1 >= destination.len() {
+            break;
+        }
+        destination[index] = unit;
+        index += 1;
+    }
+    destination[index] = 0;
+}
+
+fn request_refresh(hwnd: usize) {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(move || {
+        let g703 = battery::read_g703();
+        let k02bs = battery::read_k02bs();
+        logln!(
+            "[tray] polled: G703 {} / K02BS {} [{}]",
+            g703.summary(), k02bs.summary(), k02bs.detail
+        );
+        if let Ok(mut slot) = SNAPSHOT.lock() {
+            *slot = Some([g703, k02bs]);
+        }
+        BUSY.store(false, Ordering::SeqCst);
+        unsafe {
+            win::PostMessageW(hwnd as win::Handle, WM_SNAPSHOT, 0, 0);
+        }
+    });
+}
+
+unsafe fn apply_snapshot(hwnd: win::Handle) {
+    let snapshot = match SNAPSHOT.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => None,
+    };
+    let Some(devices) = snapshot else {
+        return;
+    };
+    for (index, (name, glyph)) in DEVICES.iter().enumerate() {
+        let reading = &devices[index];
+        let charging = reading.charging.unwrap_or(false);
+        let mut data: win::NotifyIconDataW = std::mem::zeroed();
+        data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
+        data.hWnd = hwnd;
+        data.uID = (index + 1) as u32;
+        data.uFlags = win::NIF_ICON | win::NIF_TIP | win::NIF_SHOWTIP;
+        let icon = icon_for(*glyph, reading.percent, charging);
+        if win::bad_handle(icon) {
+            logln!(
+                "[tray] {name}: HICON creation FAILED for {:?} (err {})",
+                reading.percent,
+                win::GetLastError()
+            );
+        }
+        data.hIcon = icon;
+        write_wide(&mut data.szTip, &format!("{name} · {}", reading.summary()));
+        let updated = win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
+        if updated == 0 {
+            logln!("[tray] {name}: NIM_MODIFY FAILED (err {})", win::GetLastError());
+        }
+        logln!("[tray] {name}: {} [{}]", reading.summary(), reading.detail);
+    }
+}
+
+unsafe fn add_icon(hwnd: win::Handle, id: u32, glyph: Glyph, name: &str) {
+    let mut data: win::NotifyIconDataW = std::mem::zeroed();
+    data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = id;
+    data.uFlags = win::NIF_MESSAGE | win::NIF_ICON | win::NIF_TIP | win::NIF_SHOWTIP;
+    data.uCallbackMessage = WM_TRAY;
+    let placeholder = icon_for(glyph, None, false);
+    data.hIcon = placeholder;
+    if win::bad_handle(placeholder) {
+        logln!(
+            "[tray] icon {id} {name}: HICON creation FAILED (err {})",
+            win::GetLastError()
+        );
+    }
+    write_wide(&mut data.szTip, &format!("{name} · 读取中"));
+    let added = win::Shell_NotifyIconW(win::NIM_ADD, &data);
+    data.uTimeoutOrVersion = win::NOTIFYICON_VERSION_4;
+    let versioned = win::Shell_NotifyIconW(win::NIM_SETVERSION, &data);
+    logln!(
+        "[tray] icon {id} {name}: NIM_ADD={} NIM_SETVERSION={} err={}",
+        added != 0,
+        versioned != 0,
+        win::GetLastError()
+    );
+}
+
+unsafe fn show_menu(hwnd: win::Handle) {
+    let menu = win::CreatePopupMenu();
+    if win::bad_handle(menu) {
+        return;
+    }
+    let snapshot = match SNAPSHOT.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => None,
+    };
+    for (index, (name, _)) in DEVICES.iter().enumerate() {
+        let text = match &snapshot {
+            Some(devices) => format!("{name}: {}", devices[index].summary()),
+            None => format!("{name}: 读取中"),
+        };
+        let wide = util::to_wide(&text);
+        win::AppendMenuW(menu, win::MF_STRING | win::MF_GRAYED, 0, wide.as_ptr());
+    }
+    let separator = util::to_wide("");
+    win::AppendMenuW(menu, win::MF_SEPARATOR, 0, separator.as_ptr());
+    let refresh = util::to_wide("立即刷新");
+    win::AppendMenuW(menu, win::MF_STRING, ID_REFRESH, refresh.as_ptr());
+    let quit = util::to_wide("退出");
+    win::AppendMenuW(menu, win::MF_STRING, ID_EXIT, quit.as_ptr());
+
+    let mut point: win::Point = std::mem::zeroed();
+    win::GetCursorPos(&mut point);
+    win::SetForegroundWindow(hwnd);
+    let command = win::TrackPopupMenu(
+        menu,
+        win::TPM_RIGHTBUTTON | win::TPM_RETURNCMD | win::TPM_NONOTIFY | win::TPM_LEFTALIGN,
+        point.x,
+        point.y,
+        0,
+        hwnd,
+        ptr::null(),
+    );
+    win::DestroyMenu(menu);
+    match command as usize {
+        ID_EXIT => {
+            win::DestroyWindow(hwnd);
+        }
+        ID_REFRESH => request_refresh(hwnd as usize),
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: win::Handle,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match message {
+        WM_TRAY => {
+            let event = (lparam as u32) & 0xFFFF;
+            match event {
+                WM_CONTEXTMENU | win::WM_RBUTTONUP => show_menu(hwnd),
+                win::WM_LBUTTONUP | NIN_SELECT => request_refresh(hwnd as usize),
+                _ => {}
+            }
+            0
+        }
+        WM_SNAPSHOT => {
+            apply_snapshot(hwnd);
+            0
+        }
+        win::WM_TIMER => {
+            request_refresh(hwnd as usize);
+            0
+        }
+        win::WM_COMMAND => {
+            match wparam & 0xFFFF {
+                ID_EXIT => {
+                    win::DestroyWindow(hwnd);
+                }
+                ID_REFRESH => request_refresh(hwnd as usize),
+                _ => {}
+            }
+            0
+        }
+        win::WM_DESTROY => {
+            for id in 1..=DEVICES.len() {
+                let mut data: win::NotifyIconDataW = std::mem::zeroed();
+                data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
+                data.hWnd = hwnd;
+                data.uID = id as u32;
+                win::Shell_NotifyIconW(win::NIM_DELETE, &data);
+            }
+            win::KillTimer(hwnd, 1);
+            win::PostQuitMessage(0);
+            0
+        }
+        _ => win::DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+/// Startup self-check: records what the tray needs and what it cannot verify.
+/// The app never writes the registry or a system setting; when Windows folds
+/// the icons, only the user promotes them.
+fn log_tray_startup_notes() {
+    logln!(
+        "[tray] self-check: style {} · render {} px (system tray slot {} px) · devices {} · poll {} ms",
+        crate::icon::Style::from_env().label(),
+        crate::icon::tray_icon_size(),
+        crate::icon::system_icon_size(),
+        DEVICES.len(),
+        POLL_MS
+    );
+    logln!(
+        "[tray] self-check: NIM_ADD/NIM_SETVERSION results are logged below; if the icons are missing on the taskbar, Windows 11 folded them into \"show hidden icons\" -> Settings > Personalization > Taskbar > Other system tray icons, switch G703 LIGHTSPEED and 西伯利亚 K02BS on (the app itself changes no registry key and no system setting)"
+    );
+}
+
+pub fn run() -> i32 {
+    unsafe {
+        let instance = win::GetModuleHandleW(ptr::null());
+        let class_name = util::to_wide("BatteryViewerTrayWnd");
+        let window_class = win::WndClassW {
+            style: 0,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: ptr::null_mut(),
+            hCursor: win::LoadCursorW(ptr::null_mut(), 32512 as *const u16),
+            hbrBackground: ptr::null_mut(),
+            lpszMenuName: ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        if win::RegisterClassW(&window_class) == 0 {
+            logln!("[tray] RegisterClassW failed: {}", win::GetLastError());
+        }
+        let title = util::to_wide("2.4G Battery Viewer");
+        let hwnd = win::CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        );
+        if win::bad_handle(hwnd) {
+            logln!("[tray] CreateWindowExW failed: {}", win::GetLastError());
+            return 1;
+        }
+        log_tray_startup_notes();
+        for (index, (name, glyph)) in DEVICES.iter().enumerate() {
+            add_icon(hwnd, (index + 1) as u32, *glyph, name);
+        }
+        logln!(
+            "[tray] {} icons added, polling every {} ms",
+            DEVICES.len(),
+            POLL_MS
+        );
+        win::SetTimer(hwnd, 1, POLL_MS, ptr::null());
+        request_refresh(hwnd as usize);
+
+        let mut message: win::Msg = std::mem::zeroed();
+        loop {
+            let result = win::GetMessageW(&mut message, ptr::null_mut(), 0, 0);
+            if result <= 0 {
+                break;
+            }
+            win::TranslateMessage(&message);
+            win::DispatchMessageW(&message);
+        }
+        logln!("[tray] message loop finished");
+        0
+    }
+}
