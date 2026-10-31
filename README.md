@@ -200,6 +200,21 @@ USB ETW 实测（2026-10-31，`tools/etw-usb-capture.ps1`，含只读热场 + �
 - 接收器被拔出/重插后，程序会在下一次轮询自动重新发现通道（`[g703] cached HID++ channel stopped answering, rediscovering`）。
 - 托盘图标渲染采用 3×5 点阵数字，16 px 下最多两位数；若系统通知区图标尺寸为 32 px（高 DPI），会自动使用 2 倍点阵。
 
+## K02BS 报告检查工具
+
+`tools/dump_k02bs_report.py` 与 `tools/report_dump.py` 共用 DOCX 解析逻辑，可按原顺序导出正文段落及样式、表格、元数据、结构统计、页眉页脚和页面尺寸。图片及正文外部链接只列出清单；修订和批注引用只统计正文 XML 中的数量，不还原修订文本，也不核实报告内容是否正确。
+
+这两个辅助工具需要 Python 3.9+ 和 `python-docx`，独立于 Rust 托盘程序。首次使用时安装工具依赖：
+
+```powershell
+python -m pip install -r tools/requirements.txt
+python tools/dump_k02bs_report.py "docs/K02BS蓝牙电量接入报告-20261101.docx"
+python tools/report_dump.py "docs/K02BS蓝牙电量接入报告-20261101.docx" "target/k02bs-report.txt"
+python -B -m unittest discover -s tools -p "test_report_dump.py" -v
+```
+
+两个入口均接受 `source [output] [--force]`：省略输出路径时输出 UTF-8 文本，提供路径时直接写入 UTF-8／LF 文件；PowerShell 中查看导出文件可使用 `Get-Content -Encoding utf8`。输出目录须已存在，已有文本文件需显式加 `--force` 才覆盖。输出禁止指向源文件（包括硬链接别名）或其他 `.docx` 文件，源文档保持只读。
+
 ## 源码结构
 
 | 文件 | 作用 |
