@@ -2,7 +2,7 @@
 //! enlarged so the anti-aliased pixels stay visible.
 //!
 //! Sheet layout (one file per style):
-//!   rows: G703 then K02BS, each at 57 %, 35 %, 12 %, 100 %, 0 % and unknown
+//!   rows: G703, K02BS, Apex 4; each at 57 %, 35 %, 12 %, 100 %, 0 % and unknown
 //!   columns: 16, 20, 24, 32, 40 and 48 px slot sizes
 
 use crate::icon::{self, Glyph, PixelImage, Style};
@@ -11,7 +11,7 @@ use std::io::{BufWriter, Write};
 
 const SIZES: [i32; 6] = [16, 20, 24, 32, 40, 48];
 const STATES: [Option<u8>; 6] = [Some(57), Some(35), Some(12), Some(100), Some(0), None];
-const GLYPHS: [Glyph; 2] = [Glyph::Mouse, Glyph::Headset];
+const GLYPHS: [Glyph; 3] = [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad];
 const CELL: i32 = 48;
 const PAD: i32 = 6;
 const ZOOM: i32 = 4;
@@ -84,7 +84,7 @@ fn sheet(style: Style, path: &str) -> bool {
     match write_bmp(path, big_w, big_h, &big) {
         Ok(()) => {
             logln!(
-                "[preview] {} sheet -> {path} ({big_w}x{big_h}; columns {SIZES:?} px at {ZOOM}x; rows G703 57/35/12/100/0/unknown then K02BS the same)",
+                "[preview] {} sheet -> {path} ({big_w}x{big_h}; columns {SIZES:?} px at {ZOOM}x; rows G703, K02BS, Apex 4; each 57/35/12/100/0/unknown)",
                 style.label()
             );
             true

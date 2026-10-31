@@ -18,12 +18,13 @@ const ID_EXIT: usize = 1;
 const ID_REFRESH: usize = 100;
 const POLL_MS: u32 = 10_000;
 
-const DEVICES: [(&str, Glyph); 2] = [
+const DEVICES: [(&str, Glyph); 3] = [
     ("G703 LIGHTSPEED", Glyph::Mouse),
     ("西伯利亚 K02BS", Glyph::Headset),
+    ("飞智八爪鱼 4", Glyph::Gamepad),
 ];
 
-static SNAPSHOT: Mutex<Option<[Reading; 2]>> = Mutex::new(None);
+static SNAPSHOT: Mutex<Option<[Reading; 3]>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ICON_CACHE: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
@@ -31,9 +32,10 @@ fn icon_key(style: icon::Style, glyph: Glyph, percent: Option<u8>, charging: boo
     let shape = match glyph {
         Glyph::Mouse => 0u32,
         Glyph::Headset => 1u32,
+        Glyph::Gamepad => 2u32,
     };
     let level = percent.map(|value| value as u32).unwrap_or(255);
-    (style.index() << 13) | (shape << 12) | (level << 3) | ((charging as u32) << 2)
+    (style.index() << 14) | (shape << 12) | (level << 3) | ((charging as u32) << 2)
 }
 
 fn icon_for(glyph: Glyph, percent: Option<u8>, charging: bool) -> win::Handle {
@@ -72,12 +74,13 @@ fn request_refresh(hwnd: usize) {
     thread::spawn(move || {
         let g703 = battery::read_g703();
         let k02bs = battery::read_k02bs();
+        let apex4 = crate::flydigi::read_battery();
         logln!(
-            "[tray] polled: G703 {} / K02BS {} [{}]",
-            g703.summary(), k02bs.summary(), k02bs.detail
+            "[tray] polled: G703 {} / K02BS {} [{}] / 八爪鱼 4 {} [{}]",
+            g703.summary(), k02bs.summary(), k02bs.detail, apex4.summary(), apex4.detail
         );
         if let Ok(mut slot) = SNAPSHOT.lock() {
-            *slot = Some([g703, k02bs]);
+            *slot = Some([g703, k02bs, apex4]);
         }
         BUSY.store(false, Ordering::SeqCst);
         unsafe {
@@ -111,7 +114,12 @@ unsafe fn apply_snapshot(hwnd: win::Handle) {
             );
         }
         data.hIcon = icon;
-        write_wide(&mut data.szTip, &format!("{name} · {}", reading.summary()));
+        let mut tip = format!("{name} · {}", reading.summary());
+        if matches!(glyph, Glyph::Gamepad) {
+            tip.push('\n');
+            tip.push_str(&reading.detail);
+        }
+        write_wide(&mut data.szTip, &tip);
         let updated = win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
         if updated == 0 {
             logln!("[tray] {name}: NIM_MODIFY FAILED (err {})", win::GetLastError());
@@ -156,13 +164,19 @@ unsafe fn show_menu(hwnd: win::Handle) {
         Ok(guard) => guard.clone(),
         Err(_) => None,
     };
-    for (index, (name, _)) in DEVICES.iter().enumerate() {
+    for (index, (name, glyph)) in DEVICES.iter().enumerate() {
         let text = match &snapshot {
             Some(devices) => format!("{name}: {}", devices[index].summary()),
             None => format!("{name}: 读取中"),
         };
         let wide = util::to_wide(&text);
         win::AppendMenuW(menu, win::MF_STRING | win::MF_GRAYED, 0, wide.as_ptr());
+        if matches!(glyph, Glyph::Gamepad) {
+            if let Some(devices) = &snapshot {
+                let detail = util::to_wide(&devices[index].detail);
+                win::AppendMenuW(menu, win::MF_STRING | win::MF_GRAYED, 0, detail.as_ptr());
+            }
+        }
     }
     let separator = util::to_wide("");
     win::AppendMenuW(menu, win::MF_SEPARATOR, 0, separator.as_ptr());
@@ -256,7 +270,7 @@ fn log_tray_startup_notes() {
         POLL_MS
     );
     logln!(
-        "[tray] self-check: NIM_ADD/NIM_SETVERSION results are logged below; if the icons are missing on the taskbar, Windows 11 folded them into \"show hidden icons\" -> Settings > Personalization > Taskbar > Other system tray icons, switch G703 LIGHTSPEED and 西伯利亚 K02BS on (the app itself changes no registry key and no system setting)"
+        "[tray] self-check: NIM_ADD/NIM_SETVERSION results are logged below; if the icons are missing on the taskbar, Windows 11 folded them into \"show hidden icons\" -> Settings > Personalization > Taskbar > Other system tray icons, switch G703 LIGHTSPEED, 西伯利亚 K02BS and 飞智八爪鱼 4 on (the app itself changes no registry key and no system setting)"
     );
 }
 
@@ -321,5 +335,25 @@ pub fn run() -> i32 {
         }
         logln!("[tray] message loop finished");
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn icon_cache_keeps_styles_devices_and_levels_separate() {
+        let mut keys = HashSet::new();
+        for style in icon::Style::all() {
+            for (_, glyph) in DEVICES {
+                for percent in (0..=100).map(Some).chain([None]) {
+                    for charging in [false, true] {
+                        assert!(keys.insert(icon_key(style, glyph, percent, charging)));
+                    }
+                }
+            }
+        }
     }
 }

@@ -733,3 +733,44 @@ pub fn light_taskbar() -> Option<bool> {
         Some(data != 0)
     }
 }
+
+// ---- Winsock: Space Station 3.x exposes its device list over local UDP ----
+
+pub const AF_INET: i32 = 2;
+pub const SOCK_DGRAM: i32 = 2;
+pub const SOL_SOCKET: i32 = 0xFFFF;
+pub const SO_RCVTIMEO: i32 = 0x1006;
+pub const INVALID_SOCKET: usize = usize::MAX;
+
+/// WSADATA is 408 bytes on 64-bit Windows; only wVersion is inspected.
+#[repr(C)]
+pub struct WsaData {
+    pub wVersion: u16,
+    pub wHighVersion: u16,
+    pub szDescription: [u8; 257],
+    pub szSystemStatus: [u8; 129],
+    pub iMaxSockets: u16,
+    pub iMaxUdpDg: u16,
+    pub lpVendorInfo: *mut u8,
+}
+
+#[repr(C)]
+pub struct SockaddrIn {
+    pub sin_family: i16,
+    pub sin_port: u16,
+    pub sin_addr: u32,
+    pub sin_zero: [u8; 8],
+}
+
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    pub fn WSAStartup(version: u16, data: *mut WsaData) -> i32;
+    pub fn WSACleanup() -> i32;
+    pub fn WSAGetLastError() -> i32;
+    pub fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+    pub fn bind(s: usize, addr: *const SockaddrIn, len: i32) -> i32;
+    pub fn sendto(s: usize, buf: *const u8, len: i32, flags: i32, to: *const SockaddrIn, to_len: i32) -> i32;
+    pub fn recvfrom(s: usize, buf: *mut u8, len: i32, flags: i32, from: *mut SockaddrIn, from_len: *mut i32) -> i32;
+    pub fn setsockopt(s: usize, level: i32, name: i32, value: *const u8, len: i32) -> i32;
+    pub fn closesocket(s: usize) -> i32;
+}
