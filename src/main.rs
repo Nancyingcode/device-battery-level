@@ -100,8 +100,16 @@ fn main() {
             let k02bs = battery::read_k02bs();
             let apex4 = flydigi::read_battery();
             logln!("G703 LIGHTSPEED : {:<10} [{}]", g703.summary(), g703.detail);
-            logln!("K02BS           : {:<10} [{}]", k02bs.summary(), k02bs.detail);
-            logln!("飞智八爪鱼 4    : {:<10} [{}]", apex4.summary(), apex4.detail);
+            logln!(
+                "K02BS           : {:<10} [{}]",
+                k02bs.summary(),
+                k02bs.detail
+            );
+            logln!(
+                "飞智八爪鱼 4    : {:<10} [{}]",
+                apex4.summary(),
+                apex4.detail
+            );
             0
         }
         "apex4-probe" => {

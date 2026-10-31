@@ -35,7 +35,9 @@ pub fn hex(bytes: &[u8]) -> String {
 pub fn local_parts() -> (u16, u16, u16, u16, u16, u16) {
     let mut st: win::SystemTime = unsafe { std::mem::zeroed() };
     unsafe { win::GetLocalTime(&mut st) };
-    (st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond)
+    (
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+    )
 }
 
 pub fn timestamp_iso() -> String {

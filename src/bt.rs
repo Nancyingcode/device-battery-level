@@ -72,7 +72,8 @@ impl PropertyEntry {
     }
 
     pub fn is_battery_key(&self) -> bool {
-        self.fmtid.eq_ignore_ascii_case(BT_PROPERTY_SET) && self.pid_number() == Some(BT_BATTERY_PID)
+        self.fmtid.eq_ignore_ascii_case(BT_PROPERTY_SET)
+            && self.pid_number() == Some(BT_BATTERY_PID)
     }
 }
 
@@ -98,7 +99,12 @@ fn utf16_le(bytes: &[u8]) -> String {
 fn decode_text(bytes: &[u8]) -> String {
     if bytes.len() >= 4 && bytes.len().is_multiple_of(2) {
         let pairs = bytes.len() / 2;
-        let zeros = bytes.as_chunks::<2>().0.iter().filter(|pair| pair[1] == 0).count();
+        let zeros = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|pair| pair[1] == 0)
+            .count();
         if zeros * 2 >= pairs {
             return utf16_le(bytes);
         }
@@ -341,11 +347,19 @@ fn device_property(instance: &str, key: &win::Devpropkey) -> Option<(u32, Vec<u8
         let mut kind = 0;
         let mut required = 0;
         let mut buffer = [0u8; 8];
-        let opened = win::SetupDiOpenDeviceInfoW(set, instance_id.as_ptr(), ptr::null_mut(), 0, &mut info);
-        let read = opened != 0 && win::SetupDiGetDevicePropertyW(
-            set, &info, key, &mut kind, buffer.as_mut_ptr(), buffer.len() as u32,
-            &mut required, 0,
-        ) != 0;
+        let opened =
+            win::SetupDiOpenDeviceInfoW(set, instance_id.as_ptr(), ptr::null_mut(), 0, &mut info);
+        let read = opened != 0
+            && win::SetupDiGetDevicePropertyW(
+                set,
+                &info,
+                key,
+                &mut kind,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut required,
+                0,
+            ) != 0;
         win::SetupDiDestroyDeviceInfoList(set);
         if read && required as usize <= buffer.len() {
             Some((kind, buffer[..required as usize].to_vec()))
@@ -443,11 +457,17 @@ fn dump_key(depth: u32, key: win::Handle) {
     let indent = "  ".repeat(depth as usize);
     for name in win::value_names(key) {
         if let Some((kind, data)) = win::query_value(key, Some(&name)) {
-            logln!("{indent}{name} (kind {kind}) = {}", describe_value(kind, &data));
+            logln!(
+                "{indent}{name} (kind {kind}) = {}",
+                describe_value(kind, &data)
+            );
         }
     }
     if let Some((kind, data)) = win::query_value(key, None) {
-        logln!("{indent}(Default) (kind {kind}) = {}", describe_value(kind, &data));
+        logln!(
+            "{indent}(Default) (kind {kind}) = {}",
+            describe_value(kind, &data)
+        );
     }
     if depth >= MAX_DUMP_DEPTH {
         return;
@@ -486,7 +506,11 @@ pub fn probe() {
         logln!("===== probe finished =====");
         return;
     };
-    logln!("headset {} name={:?}", format_mac(&device.address), device.name);
+    logln!(
+        "headset {} name={:?}",
+        format_mac(&device.address),
+        device.name
+    );
 
     if let Some(key) = win::open_key(
         win::hkey_local_machine(),
@@ -529,9 +553,14 @@ pub fn probe() {
 
     match battery_percent(&instances) {
         Some((percent, evidence)) => logln!("battery key: {percent}% [{evidence}]"),
-        None => logln!("no readable {BT_PROPERTY_SET} pid {BT_BATTERY_PID} value on the matched nodes"),
+        None => {
+            logln!("no readable {BT_PROPERTY_SET} pid {BT_BATTERY_PID} value on the matched nodes")
+        }
     }
-    logln!("Bluetooth connection: {:?}", connection_status(&device.address));
+    logln!(
+        "Bluetooth connection: {:?}",
+        connection_status(&device.address)
+    );
     logln!("===== probe finished =====");
 }
 

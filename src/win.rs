@@ -434,16 +434,50 @@ unsafe extern "system" {
     pub fn CreateMutexW(attrs: *const c_void, owner: i32, name: *const u16) -> Handle;
     pub fn ReleaseMutex(h: Handle) -> i32;
     pub fn GetLocalTime(st: *mut SystemTime);
-    pub fn CreateFileW(path: *const u16, access: u32, share: u32, sa: *const c_void, disposition: u32, flags: u32, template: Handle) -> Handle;
-    pub fn ReadFile(h: Handle, buf: *mut c_void, to_read: u32, read: *mut u32, ov: *mut Overlapped) -> i32;
-    pub fn WriteFile(h: Handle, buf: *const c_void, to_write: u32, written: *mut u32, ov: *mut Overlapped) -> i32;
+    pub fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        sa: *const c_void,
+        disposition: u32,
+        flags: u32,
+        template: Handle,
+    ) -> Handle;
+    pub fn ReadFile(
+        h: Handle,
+        buf: *mut c_void,
+        to_read: u32,
+        read: *mut u32,
+        ov: *mut Overlapped,
+    ) -> i32;
+    pub fn WriteFile(
+        h: Handle,
+        buf: *const c_void,
+        to_write: u32,
+        written: *mut u32,
+        ov: *mut Overlapped,
+    ) -> i32;
     pub fn CloseHandle(h: Handle) -> i32;
     pub fn GetLastError() -> u32;
     pub fn CreateEventW(sa: *const c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
     pub fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
-    pub fn GetOverlappedResult(h: Handle, ov: *mut Overlapped, transferred: *mut u32, wait: i32) -> i32;
+    pub fn GetOverlappedResult(
+        h: Handle,
+        ov: *mut Overlapped,
+        transferred: *mut u32,
+        wait: i32,
+    ) -> i32;
     pub fn CancelIoEx(h: Handle, ov: *mut Overlapped) -> i32;
-    pub fn DeviceIoControl(h: Handle, code: u32, in_buf: *mut c_void, in_size: u32, out_buf: *mut c_void, out_size: u32, returned: *mut u32, ov: *mut Overlapped) -> i32;
+    pub fn DeviceIoControl(
+        h: Handle,
+        code: u32,
+        in_buf: *mut c_void,
+        in_size: u32,
+        out_buf: *mut c_void,
+        out_size: u32,
+        returned: *mut u32,
+        ov: *mut Overlapped,
+    ) -> i32;
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
 }
 
@@ -458,24 +492,70 @@ unsafe extern "system" {
     pub fn HidD_GetPreparsedData(h: Handle, prep: *mut *mut c_void) -> u8;
     pub fn HidD_FreePreparsedData(prep: *mut c_void) -> u8;
     pub fn HidP_GetCaps(prep: *mut c_void, caps: *mut HidpCaps) -> i32;
-    pub fn HidP_GetValueCaps(report_type: i32, caps: *mut HidpValueCaps, length: *mut u16, prep: *mut c_void) -> i32;
-    pub fn HidP_GetButtonCaps(report_type: i32, caps: *mut HidpButtonCaps, length: *mut u16, prep: *mut c_void) -> i32;
+    pub fn HidP_GetValueCaps(
+        report_type: i32,
+        caps: *mut HidpValueCaps,
+        length: *mut u16,
+        prep: *mut c_void,
+    ) -> i32;
+    pub fn HidP_GetButtonCaps(
+        report_type: i32,
+        caps: *mut HidpButtonCaps,
+        length: *mut u16,
+        prep: *mut c_void,
+    ) -> i32;
 }
 
 #[link(name = "setupapi")]
 unsafe extern "system" {
     pub fn SetupDiCreateDeviceInfoList(class_guid: *const Guid, parent: Handle) -> Handle;
-    pub fn SetupDiOpenDeviceInfoW(set: Handle, instance_id: *const u16, parent: Handle, flags: u32, data: *mut SpDevinfoData) -> i32;
-    pub fn SetupDiGetDevicePropertyW(set: Handle, data: *const SpDevinfoData, key: *const Devpropkey, kind: *mut u32, buffer: *mut u8, size: u32, required: *mut u32, flags: u32) -> i32;
-    pub fn SetupDiGetClassDevsW(class_guid: *const Guid, enumerator: *const u16, parent: Handle, flags: u32) -> Handle;
-    pub fn SetupDiEnumDeviceInterfaces(set: Handle, dev_info: *const c_void, class_guid: *const Guid, index: u32, data: *mut SpDeviceInterfaceData) -> i32;
-    pub fn SetupDiGetDeviceInterfaceDetailW(set: Handle, did: *const SpDeviceInterfaceData, detail: *mut SpDeviceInterfaceDetailData, size: u32, required: *mut u32, dev_info: *mut c_void) -> i32;
+    pub fn SetupDiOpenDeviceInfoW(
+        set: Handle,
+        instance_id: *const u16,
+        parent: Handle,
+        flags: u32,
+        data: *mut SpDevinfoData,
+    ) -> i32;
+    pub fn SetupDiGetDevicePropertyW(
+        set: Handle,
+        data: *const SpDevinfoData,
+        key: *const Devpropkey,
+        kind: *mut u32,
+        buffer: *mut u8,
+        size: u32,
+        required: *mut u32,
+        flags: u32,
+    ) -> i32;
+    pub fn SetupDiGetClassDevsW(
+        class_guid: *const Guid,
+        enumerator: *const u16,
+        parent: Handle,
+        flags: u32,
+    ) -> Handle;
+    pub fn SetupDiEnumDeviceInterfaces(
+        set: Handle,
+        dev_info: *const c_void,
+        class_guid: *const Guid,
+        index: u32,
+        data: *mut SpDeviceInterfaceData,
+    ) -> i32;
+    pub fn SetupDiGetDeviceInterfaceDetailW(
+        set: Handle,
+        did: *const SpDeviceInterfaceData,
+        detail: *mut SpDeviceInterfaceDetailData,
+        size: u32,
+        required: *mut u32,
+        dev_info: *mut c_void,
+    ) -> i32;
     pub fn SetupDiDestroyDeviceInfoList(set: Handle) -> i32;
 }
 
 #[link(name = "bthprops")]
 unsafe extern "system" {
-    pub fn BluetoothFindFirstDevice(params: *const BluetoothDeviceSearchParams, info: *mut BluetoothDeviceInfo) -> Handle;
+    pub fn BluetoothFindFirstDevice(
+        params: *const BluetoothDeviceSearchParams,
+        info: *mut BluetoothDeviceInfo,
+    ) -> Handle;
     pub fn BluetoothFindNextDevice(find: Handle, info: *mut BluetoothDeviceInfo) -> i32;
     pub fn BluetoothFindDeviceClose(find: Handle) -> i32;
 }
@@ -488,7 +568,20 @@ unsafe extern "system" {
     pub fn SetProcessDpiAwarenessContext(value: isize) -> i32;
     pub fn SetProcessDPIAware() -> i32;
     pub fn RegisterClassW(wc: *const WndClassW) -> u16;
-    pub fn CreateWindowExW(ex_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Handle, menu: Handle, instance: Handle, param: *const c_void) -> Handle;
+    pub fn CreateWindowExW(
+        ex_style: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: Handle,
+        menu: Handle,
+        instance: Handle,
+        param: *const c_void,
+    ) -> Handle;
     pub fn DefWindowProcW(hwnd: Handle, msg: u32, w: usize, l: isize) -> isize;
     pub fn GetMessageW(msg: *mut Msg, hwnd: Handle, min: u32, max: u32) -> i32;
     pub fn TranslateMessage(msg: *const Msg) -> i32;
@@ -501,7 +594,15 @@ unsafe extern "system" {
     pub fn ShowWindow(hwnd: Handle, cmd: i32) -> i32;
     pub fn CreatePopupMenu() -> Handle;
     pub fn AppendMenuW(menu: Handle, flags: u32, id: usize, item: *const u16) -> i32;
-    pub fn TrackPopupMenu(menu: Handle, flags: u32, x: i32, y: i32, reserved: i32, hwnd: Handle, rect: *const Rect) -> i32;
+    pub fn TrackPopupMenu(
+        menu: Handle,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: Handle,
+        rect: *const Rect,
+    ) -> i32;
     pub fn DestroyMenu(menu: Handle) -> i32;
     pub fn GetCursorPos(pt: *mut Point) -> i32;
     pub fn SetForegroundWindow(hwnd: Handle) -> i32;
@@ -516,8 +617,16 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn CreateCompatibleDC(hdc: Handle) -> Handle;
     pub fn DeleteDC(hdc: Handle) -> i32;
-    pub fn CreateDIBSection(hdc: Handle, bmi: *const BitmapInfo, usage: u32, bits: *mut *mut c_void, section: Handle, offset: u32) -> Handle;
-    pub fn CreateBitmap(w: i32, h: i32, planes: u32, bit_count: u32, bits: *const c_void) -> Handle;
+    pub fn CreateDIBSection(
+        hdc: Handle,
+        bmi: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: Handle,
+        offset: u32,
+    ) -> Handle;
+    pub fn CreateBitmap(w: i32, h: i32, planes: u32, bit_count: u32, bits: *const c_void)
+        -> Handle;
     pub fn SelectObject(hdc: Handle, obj: Handle) -> Handle;
     pub fn DeleteObject(obj: Handle) -> i32;
     pub fn CreateSolidBrush(color: u32) -> Handle;
@@ -534,8 +643,21 @@ pub const REG_DWORD: u32 = 4;
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    pub fn RegOpenKeyExW(key: Handle, sub_key: *const u16, options: u32, sam: u32, result: *mut Handle) -> i32;
-    pub fn RegQueryValueExW(key: Handle, value_name: *const u16, reserved: *mut u32, kind: *mut u32, data: *mut u8, size: *mut u32) -> i32;
+    pub fn RegOpenKeyExW(
+        key: Handle,
+        sub_key: *const u16,
+        options: u32,
+        sam: u32,
+        result: *mut Handle,
+    ) -> i32;
+    pub fn RegQueryValueExW(
+        key: Handle,
+        value_name: *const u16,
+        reserved: *mut u32,
+        kind: *mut u32,
+        data: *mut u8,
+        size: *mut u32,
+    ) -> i32;
     pub fn RegCloseKey(key: Handle) -> i32;
 }
 
@@ -706,13 +828,19 @@ fn hkey_current_user() -> Handle {
 /// light mode (`SystemUsesLightTheme`). Read-only on purpose: the app still
 /// writes no registry key and changes no system setting.
 pub fn light_taskbar() -> Option<bool> {
-    let path = crate::util::to_wide(
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-    );
+    let path =
+        crate::util::to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
     let name = crate::util::to_wide("SystemUsesLightTheme");
     unsafe {
         let mut key: Handle = std::ptr::null_mut();
-        if RegOpenKeyExW(hkey_current_user(), path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) != 0 {
+        if RegOpenKeyExW(
+            hkey_current_user(),
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        ) != 0
+        {
             return None;
         }
         let mut data: u32 = 0;
@@ -769,8 +897,22 @@ unsafe extern "system" {
     pub fn WSAGetLastError() -> i32;
     pub fn socket(family: i32, kind: i32, protocol: i32) -> usize;
     pub fn bind(s: usize, addr: *const SockaddrIn, len: i32) -> i32;
-    pub fn sendto(s: usize, buf: *const u8, len: i32, flags: i32, to: *const SockaddrIn, to_len: i32) -> i32;
-    pub fn recvfrom(s: usize, buf: *mut u8, len: i32, flags: i32, from: *mut SockaddrIn, from_len: *mut i32) -> i32;
+    pub fn sendto(
+        s: usize,
+        buf: *const u8,
+        len: i32,
+        flags: i32,
+        to: *const SockaddrIn,
+        to_len: i32,
+    ) -> i32;
+    pub fn recvfrom(
+        s: usize,
+        buf: *mut u8,
+        len: i32,
+        flags: i32,
+        from: *mut SockaddrIn,
+        from_len: *mut i32,
+    ) -> i32;
     pub fn setsockopt(s: usize, level: i32, name: i32, value: *const u8, len: i32) -> i32;
     pub fn closesocket(s: usize) -> i32;
 }

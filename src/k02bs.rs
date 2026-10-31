@@ -113,7 +113,11 @@ fn query_features(device: &HidDevice, layout: &hid::ReportLayout, descriptor_kno
         }
         if device.get_feature(&mut buffer) {
             hits += 1;
-            logln!("[k02bs]   feature id={:#04X} 应答 {}", info.id, util::hex(&buffer));
+            logln!(
+                "[k02bs]   feature id={:#04X} 应答 {}",
+                info.id,
+                util::hex(&buffer)
+            );
         } else {
             let err = unsafe { win::GetLastError() };
             logln!("[k02bs]   feature id={:#04X} 无应答 err={err}", info.id);
@@ -131,7 +135,12 @@ fn query_inputs(device: &HidDevice) -> usize {
         .value_caps(hid::HIDP_INPUT)
         .iter()
         .map(|caps| caps.ReportID)
-        .chain(device.button_caps(hid::HIDP_INPUT).iter().map(|caps| caps.ReportID))
+        .chain(
+            device
+                .button_caps(hid::HIDP_INPUT)
+                .iter()
+                .map(|caps| caps.ReportID),
+        )
         .collect();
     ids.sort_unstable();
     ids.dedup();
@@ -447,9 +456,7 @@ pub fn query() {
         }
     }
 
-    logln!(
-        "===== K02BS query 结束：已发送 {sent} 条，应答 {replies} 条 ====="
-    );
+    logln!("===== K02BS query 结束：已发送 {sent} 条，应答 {replies} 条 =====");
     if lost {
         logln!("[k02bs] 结论：写入让设备掉线；这条通道不接受这些帧，不再继续尝试。");
     } else if sent == 0 {
