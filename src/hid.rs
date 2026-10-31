@@ -66,7 +66,11 @@ fn open_handle(path: &str, access: u32, extra_flags: u32) -> Option<win::Handle>
             ptr::null_mut(),
         )
     };
-    if win::bad_handle(h) { None } else { Some(h) }
+    if win::bad_handle(h) {
+        None
+    } else {
+        Some(h)
+    }
 }
 
 pub fn enumerate() -> Vec<HidPath> {
@@ -98,7 +102,11 @@ pub fn enumerate() -> Vec<HidPath> {
             index += 1;
             let mut buf = vec![0u8; 4096];
             let detail = buf.as_mut_ptr() as *mut win::SpDeviceInterfaceDetailData;
-            (*detail).cbSize = if cfg!(target_pointer_width = "64") { 8 } else { 6 };
+            (*detail).cbSize = if cfg!(target_pointer_width = "64") {
+                8
+            } else {
+                6
+            };
             let mut required = 0u32;
             if win::SetupDiGetDeviceInterfaceDetailW(
                 set,
@@ -256,7 +264,11 @@ impl HidDevice {
     fn query_product(&self) -> String {
         let mut buf = [0u16; 128];
         let ok = unsafe {
-            win::HidD_GetProductString(self.handle, buf.as_mut_ptr() as *mut c_void, (buf.len() * 2) as u32)
+            win::HidD_GetProductString(
+                self.handle,
+                buf.as_mut_ptr() as *mut c_void,
+                (buf.len() * 2) as u32,
+            )
         };
         if ok == 0 {
             return String::new();
@@ -321,15 +333,29 @@ impl HidDevice {
     }
 
     pub fn get_feature(&self, buf: &mut [u8]) -> bool {
-        unsafe { win::HidD_GetFeature(self.handle, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) != 0 }
+        unsafe {
+            win::HidD_GetFeature(
+                self.handle,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len() as u32,
+            ) != 0
+        }
     }
 
     pub fn get_input_report(&self, buf: &mut [u8]) -> bool {
-        unsafe { win::HidD_GetInputReport(self.handle, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) != 0 }
+        unsafe {
+            win::HidD_GetInputReport(
+                self.handle,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len() as u32,
+            ) != 0
+        }
     }
 
     pub fn set_feature(&self, buf: &[u8]) -> bool {
-        unsafe { win::HidD_SetFeature(self.handle, buf.as_ptr() as *const c_void, buf.len() as u32) != 0 }
+        unsafe {
+            win::HidD_SetFeature(self.handle, buf.as_ptr() as *const c_void, buf.len() as u32) != 0
+        }
     }
 
     fn with_preparsed<T>(&self, f: impl FnOnce(*mut c_void) -> T) -> Option<T> {

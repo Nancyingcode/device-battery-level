@@ -65,7 +65,9 @@ fn describe_only(p: &hid::HidPath) {
             );
             let desc = dev.report_descriptor();
             if desc.is_empty() {
-                logln!("   descriptor unavailable (err {})", unsafe { win::GetLastError() });
+                logln!("   descriptor unavailable (err {})", unsafe {
+                    win::GetLastError()
+                });
             } else {
                 let layout = hid::parse_report_descriptor(&desc);
                 logln!(
@@ -114,7 +116,9 @@ fn probe_logitech(p: &hid::HidPath) {
     );
     let desc = dev.report_descriptor();
     if desc.is_empty() {
-        logln!("   descriptor unavailable (err {})", unsafe { win::GetLastError() });
+        logln!("   descriptor unavailable (err {})", unsafe {
+            win::GetLastError()
+        });
     } else {
         let layout = hid::parse_report_descriptor(&desc);
         logln!(
@@ -131,7 +135,9 @@ fn probe_logitech(p: &hid::HidPath) {
     let hp = match Hidpp::open(&p.path, in_len, out_len) {
         Some(h) => h,
         None => {
-            logln!("   Hidpp transport open FAILED err={}", unsafe { win::GetLastError() });
+            logln!("   Hidpp transport open FAILED err={}", unsafe {
+                win::GetLastError()
+            });
             return;
         }
     };
@@ -148,7 +154,10 @@ fn probe_logitech(p: &hid::HidPath) {
                 logln!("   dev {index:02X}: HID++ {}.{} [{ms} ms]", r[0], r[1]);
                 live.push(index);
             }
-            Some(r) => logln!("   dev {index:02X}: short reply {} [{ms} ms]", util::hex(&r)),
+            Some(r) => logln!(
+                "   dev {index:02X}: short reply {} [{ms} ms]",
+                util::hex(&r)
+            ),
             None => logln!("   dev {index:02X}: no reply [{ms} ms]"),
         }
     }
@@ -206,7 +215,8 @@ fn parse_battery(feature_id: u16, function: u8, r: &[u8]) {
         (0x1004, 0x00) if r.len() >= 2 => {
             logln!(
                 "      => LEVEL_STATUS discharge={}% status=0x{:02X}",
-                r[0], r[1]
+                r[0],
+                r[1]
             );
         }
         (0x1004, 0x01) => logln!("      => LEVEL_STATUS capabilities {}", util::hex(r)),
@@ -239,7 +249,11 @@ pub fn listen(secs: u64) {
             }
         };
         if in_len == 0 {
-            logln!("-- mi={:?} col={:?} usage=0x{usage_page:04X} has no input reports", p.mi, p.col);
+            logln!(
+                "-- mi={:?} col={:?} usage=0x{usage_page:04X} has no input reports",
+                p.mi,
+                p.col
+            );
             continue;
         }
         let window = if usage_page >= 0xFF00 { secs } else { 2 };
@@ -260,7 +274,9 @@ pub fn listen(secs: u64) {
                 }
                 logln!("   captured {seen} report(s)");
             }
-            None => logln!("   reader open FAILED err={}", unsafe { win::GetLastError() }),
+            None => logln!("   reader open FAILED err={}", unsafe {
+                win::GetLastError()
+            }),
         }
     }
     logln!("===== listen finished =====");

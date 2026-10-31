@@ -257,7 +257,10 @@ fn poll_g703(channel: &Channel) -> Option<Reading> {
         }
     }
     let version = version?;
-    let base = format!("HID++ {}.{} dev {:#04X}", version[0], version[1], channel.dev);
+    let base = format!(
+        "HID++ {}.{} dev {:#04X}",
+        version[0], version[1], channel.dev
+    );
 
     if let Some(feature) = channel.f_status {
         if let Some(reply) = hidpp.call_to(channel.dev, feature, 0x00, &[], FEATURE_TIMEOUT_MS) {
@@ -267,7 +270,10 @@ fn poll_g703(channel: &Channel) -> Option<Reading> {
                     charging: status_charging(&reply),
                     present: true,
                     stale: false,
-                    detail: format!("{base} · 0x1004 {}", util::hex(&reply[..reply.len().min(6)])),
+                    detail: format!(
+                        "{base} · 0x1004 {}",
+                        util::hex(&reply[..reply.len().min(6)])
+                    ),
                 });
             }
         }
@@ -281,7 +287,10 @@ fn poll_g703(channel: &Channel) -> Option<Reading> {
                     charging: None,
                     present: true,
                     stale: false,
-                    detail: format!("{base} · 0x1000 {}", util::hex(&reply[..reply.len().min(6)])),
+                    detail: format!(
+                        "{base} · 0x1000 {}",
+                        util::hex(&reply[..reply.len().min(6)])
+                    ),
                 });
             }
         }
@@ -434,7 +443,8 @@ fn k02bs_reading(
     }
     if receiver_present {
         return Reading::unknown(&format!(
-            "K02BS 2.4G 接收器在位；2.4G 电量协议尚未适配；{}", bt.detail
+            "K02BS 2.4G 接收器在位；2.4G 电量协议尚未适配；{}",
+            bt.detail
         ));
     }
     let known_disconnected = !bt.paired || bt.connected == Some(false);
@@ -522,7 +532,11 @@ fn vendor_query(path: &str, in_len: usize, out_len: usize) -> Option<Reading> {
             continue;
         }
         if let Some(reply) = reader.read(600) {
-            logln!("[k02bs] query {} -> reply {}", util::hex(frame), util::hex(&reply));
+            logln!(
+                "[k02bs] query {} -> reply {}",
+                util::hex(frame),
+                util::hex(&reply)
+            );
             return Some(Reading {
                 percent: None,
                 charging: None,
@@ -556,9 +570,7 @@ mod k02bs_tests {
     #[test]
     fn live_bluetooth_battery_works_with_or_without_the_usb_receiver() {
         for receiver_present in [false, true] {
-            let reading = k02bs_reading(
-                &bluetooth(Some(true), Some(50)), receiver_present, None,
-            );
+            let reading = k02bs_reading(&bluetooth(Some(true), Some(50)), receiver_present, None);
             assert_eq!(reading.percent, Some(50));
             assert!(!reading.stale);
             assert!(reading.present);
@@ -578,7 +590,8 @@ mod k02bs_tests {
     #[test]
     fn switching_to_receiver_marks_the_last_live_reading_as_stale() {
         let reading = k02bs_reading(
-            &bluetooth(Some(false), Some(99)), true,
+            &bluetooth(Some(false), Some(99)),
+            true,
             Some((last_reading(), STALE_MAX_SECS)),
         );
         assert_eq!(reading.percent, Some(50));
@@ -589,7 +602,8 @@ mod k02bs_tests {
     #[test]
     fn expired_bluetooth_readings_stop_showing_a_percentage() {
         let reading = k02bs_reading(
-            &bluetooth(Some(false), Some(50)), true,
+            &bluetooth(Some(false), Some(50)),
+            true,
             Some((last_reading(), STALE_MAX_SECS + 1)),
         );
         assert_eq!(reading.percent, None);
@@ -599,7 +613,9 @@ mod k02bs_tests {
     #[test]
     fn disconnected_headset_without_receiver_is_absent_even_with_a_cached_level() {
         let reading = k02bs_reading(
-            &bluetooth(Some(false), Some(50)), false, Some((last_reading(), 1)),
+            &bluetooth(Some(false), Some(50)),
+            false,
+            Some((last_reading(), 1)),
         );
         assert!(!reading.present);
         assert_eq!(reading.percent, None);

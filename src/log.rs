@@ -20,7 +20,12 @@ fn exe_side_dir() -> String {
 
 pub fn init(dir: &str, prefix: &str) -> Option<String> {
     let _ = fs::create_dir_all(dir);
-    let path = format!("{}/{}-{}.log", dir, prefix, crate::util::timestamp_compact());
+    let path = format!(
+        "{}/{}-{}.log",
+        dir,
+        prefix,
+        crate::util::timestamp_compact()
+    );
     match File::create(&path) {
         Ok(file) => {
             if let Ok(mut guard) = SINK.lock() {

@@ -209,7 +209,8 @@ impl Raster {
                 let red = r.round().clamp(0.0, 255.0) as u32;
                 let green = g.round().clamp(0.0, 255.0) as u32;
                 let blue = b.round().clamp(0.0, 255.0) as u32;
-                pixels[(y * self.w + x) as usize] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+                pixels[(y * self.w + x) as usize] =
+                    (alpha << 24) | (red << 16) | (green << 8) | blue;
             }
         }
         PixelImage {
@@ -453,15 +454,7 @@ fn paint_segment(
     raster.paint(paint, stroke_segment(ax, ay, bx, by, thickness));
 }
 
-fn draw_digit(
-    raster: &mut Raster,
-    digit: u8,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    paint: Paint,
-) {
+fn draw_digit(raster: &mut Raster, digit: u8, x: f32, y: f32, w: f32, h: f32, paint: Paint) {
     let thickness = thickness_for(h);
     if digit == 1 {
         let cx = x + w * 0.55;
@@ -518,7 +511,10 @@ fn draw_question(
     let cx = x + w * 0.5;
     let hook_cy = y + h * 0.34;
     let radius = (h * 0.17).max(thickness * 0.9);
-    raster.paint(paint, stroke_arc(cx, hook_cy, radius, thickness, 180.0, 200.0));
+    raster.paint(
+        paint,
+        stroke_arc(cx, hook_cy, radius, thickness, 180.0, 200.0),
+    );
     let end_angle = 380.0f32.to_radians();
     let hook_end_x = cx + radius * end_angle.cos();
     let hook_end_y = hook_cy + radius * end_angle.sin();
@@ -549,8 +545,7 @@ fn draw_label(
             let count = text.len() as f32;
             let width_ratio = 0.62;
             let gap_ratio = 0.18;
-            let per_digit =
-                width_ratio * count + gap_ratio * width_ratio * (count - 1.0).max(0.0);
+            let per_digit = width_ratio * count + gap_ratio * width_ratio * (count - 1.0).max(0.0);
             let height = (avail_w / per_digit).min(avail_h).max(3.0);
             let width = height * width_ratio;
             let gap = (width * gap_ratio).max(0.5);
@@ -559,15 +554,7 @@ fn draw_label(
             let y = cy - height * 0.5;
             for ch in text.chars() {
                 if let Some(digit) = ch.to_digit(10) {
-                    draw_digit(
-                        raster,
-                        digit as u8,
-                        x,
-                        y,
-                        width,
-                        height,
-                        paint,
-                    );
+                    draw_digit(raster, digit as u8, x, y, width, height, paint);
                 }
                 x += width + gap;
             }
@@ -594,9 +581,15 @@ fn render_badge(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent:
     let margin = s * 0.02;
     let fill = Paint::solid(accent, 1.0);
     match glyph {
-        Glyph::Mouse => raster.paint(fill, round_rect(margin, margin, s - margin, s - margin, s * 0.30)),
+        Glyph::Mouse => raster.paint(
+            fill,
+            round_rect(margin, margin, s - margin, s - margin, s * 0.30),
+        ),
         Glyph::Headset => raster.paint(fill, disc(s * 0.5, s * 0.5, s * 0.5 - margin)),
-        Glyph::Gamepad => raster.paint(fill, round_rect(margin, s * 0.10, s - margin, s * 0.90, s * 0.20)),
+        Glyph::Gamepad => raster.paint(
+            fill,
+            round_rect(margin, s * 0.10, s - margin, s * 0.90, s * 0.20),
+        ),
     }
     draw_label(
         raster,
@@ -811,14 +804,28 @@ fn gamepad_sdf(x: f32, y: f32) -> f32 {
         let dx = x - cx;
         let dy = y - 8.1;
         let (sin, cos) = angle.sin_cos();
-        rounded_box_sdf(dx * cos + dy * sin, -dx * sin + dy * cos,
-            0.0, 0.0, 2.25, 4.35, 2.0)
+        rounded_box_sdf(
+            dx * cos + dy * sin,
+            -dx * sin + dy * cos,
+            0.0,
+            0.0,
+            2.25,
+            4.35,
+            2.0,
+        )
     };
     body.min(grip(3.8, 0.23)).min(grip(12.2, -0.23))
 }
 
-fn render_gamepad(raster: &mut Raster, s: f32, percent: Option<u8>, track: Paint,
-    solid: Paint, outline: Paint, line: Paint) {
+fn render_gamepad(
+    raster: &mut Raster,
+    s: f32,
+    percent: Option<u8>,
+    track: Paint,
+    solid: Paint,
+    outline: Paint,
+    line: Paint,
+) {
     let k = s / 16.0;
     let inside = |x: f32, y: f32| gamepad_sdf(x / k, y / k) <= -0.65;
     raster.paint(track, inside);
@@ -827,12 +834,20 @@ fn render_gamepad(raster: &mut Raster, s: f32, percent: Option<u8>, track: Paint
             let fill_top = (12.6 - 9.5 * value as f32 / 100.0) * k;
             raster.paint(solid, |x, y| inside(x, y) && y >= fill_top);
         }
-        None => raster.paint(solid,
-            stroke_segment(6.8 * k, 7.9 * k, 9.2 * k, 7.9 * k, 1.0 * k)),
+        None => raster.paint(
+            solid,
+            stroke_segment(6.8 * k, 7.9 * k, 9.2 * k, 7.9 * k, 1.0 * k),
+        ),
     }
     raster.paint(outline, |x, y| gamepad_sdf(x / k, y / k).abs() <= 0.55);
-    raster.paint(line, stroke_segment(3.1 * k, 6.5 * k, 5.5 * k, 6.5 * k, 0.9 * k));
-    raster.paint(line, stroke_segment(4.3 * k, 5.3 * k, 4.3 * k, 7.7 * k, 0.9 * k));
+    raster.paint(
+        line,
+        stroke_segment(3.1 * k, 6.5 * k, 5.5 * k, 6.5 * k, 0.9 * k),
+    );
+    raster.paint(
+        line,
+        stroke_segment(4.3 * k, 5.3 * k, 4.3 * k, 7.7 * k, 0.9 * k),
+    );
     for (x, y) in [(11.1, 5.7), (12.7, 7.1)] {
         raster.paint(line, disc(x * k, y * k, 0.65 * k));
     }
@@ -891,7 +906,10 @@ fn render_device(
                     0.0,
                 ),
             );
-            raster.paint(line, round_rect(7.35 * k, 3.3 * k, 8.65 * k, 5.8 * k, 0.65 * k));
+            raster.paint(
+                line,
+                round_rect(7.35 * k, 3.3 * k, 8.65 * k, 5.8 * k, 0.65 * k),
+            );
         }
         Glyph::Headset => {
             // Both cups show the headset's single battery, not separate levels.
@@ -950,12 +968,7 @@ fn render_device(
     }
 }
 
-pub fn render_styled(
-    style: Style,
-    glyph: Glyph,
-    percent: Option<u8>,
-    size: i32,
-) -> PixelImage {
+pub fn render_styled(style: Style, glyph: Glyph, percent: Option<u8>, size: i32) -> PixelImage {
     let size = size.clamp(MIN_ICON_SIZE, MAX_ICON_SIZE);
     let s = size as f32;
     let mut raster = Raster::new(size, size);
@@ -1079,7 +1092,11 @@ mod tests {
                         let image = device_image(glyph, Some(level), size, light);
                         for (background, pixel) in unknown.pixels.iter().zip(&image.pixels) {
                             if background >> 24 == 0 {
-                                assert_eq!(pixel >> 24, 0, "fill escaped {glyph:?}, {size}px, {level}%");
+                                assert_eq!(
+                                    pixel >> 24,
+                                    0,
+                                    "fill escaped {glyph:?}, {size}px, {level}%"
+                                );
                             }
                         }
                         let empty_space = match glyph {
@@ -1103,10 +1120,15 @@ mod tests {
                 let mut previous = 0;
                 for level in [50, 57, 75, 100] {
                     let image = device_image(glyph, Some(level), 48, light);
-                    let filled = image.pixels.iter().filter(|pixel| {
-                        **pixel >> 24 > 0 && **pixel & 0x00FF_FFFF == fill_rgb
-                    }).count();
-                    assert!(filled > previous, "fill did not grow for {glyph:?}, {level}%");
+                    let filled = image
+                        .pixels
+                        .iter()
+                        .filter(|pixel| **pixel >> 24 > 0 && **pixel & 0x00FF_FFFF == fill_rgb)
+                        .count();
+                    assert!(
+                        filled > previous,
+                        "fill did not grow for {glyph:?}, {level}%"
+                    );
                     previous = filled;
                 }
             }
@@ -1124,7 +1146,10 @@ mod tests {
                     Glyph::Headset => (3.4, 11.05),
                     Glyph::Gamepad => (8.0, 7.9),
                 };
-                assert!(pixel_at(&unknown, marker.0, marker.1) >> 24 > pixel_at(&empty, marker.0, marker.1) >> 24);
+                assert!(
+                    pixel_at(&unknown, marker.0, marker.1) >> 24
+                        > pixel_at(&empty, marker.0, marker.1) >> 24
+                );
             }
         }
     }

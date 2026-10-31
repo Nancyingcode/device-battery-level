@@ -77,7 +77,11 @@ fn request_refresh(hwnd: usize) {
         let apex4 = crate::flydigi::read_battery();
         logln!(
             "[tray] polled: G703 {} / K02BS {} [{}] / 八爪鱼 4 {} [{}]",
-            g703.summary(), k02bs.summary(), k02bs.detail, apex4.summary(), apex4.detail
+            g703.summary(),
+            k02bs.summary(),
+            k02bs.detail,
+            apex4.summary(),
+            apex4.detail
         );
         if let Ok(mut slot) = SNAPSHOT.lock() {
             *slot = Some([g703, k02bs, apex4]);
@@ -122,7 +126,10 @@ unsafe fn apply_snapshot(hwnd: win::Handle) {
         write_wide(&mut data.szTip, &tip);
         let updated = win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
         if updated == 0 {
-            logln!("[tray] {name}: NIM_MODIFY FAILED (err {})", win::GetLastError());
+            logln!(
+                "[tray] {name}: NIM_MODIFY FAILED (err {})",
+                win::GetLastError()
+            );
         }
         logln!("[tray] {name}: {} [{}]", reading.summary(), reading.detail);
     }

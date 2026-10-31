@@ -133,7 +133,10 @@ fn skip_value(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
         }
         _ => {
             let mut index = start;
-            while index < end && bytes[index] != b',' && bytes[index] != b'}' && bytes[index] != b']'
+            while index < end
+                && bytes[index] != b','
+                && bytes[index] != b'}'
+                && bytes[index] != b']'
             {
                 index += 1;
             }
@@ -158,7 +161,8 @@ fn split_object(text: &str) -> Option<Vec<(&str, &str)>> {
     let mut index = 1;
     let mut members = Vec::new();
     loop {
-        while index < end && (bytes[index] == b',' || (bytes[index] as char).is_ascii_whitespace()) {
+        while index < end && (bytes[index] == b',' || (bytes[index] as char).is_ascii_whitespace())
+        {
             index += 1;
         }
         if index >= end {
@@ -384,7 +388,10 @@ pub fn read_battery() -> Reading {
 
     // ActionNew=1（GamepadConnect）对应 FDGTransData 里「客户端主动获取手柄信息」
     // 的分支；服务端随后用 key=3 的事件帧回推设备字典。
-    let request = build_frame(KEY_REQUEST, br#"{"Action":"","ActionData":"","ActionNew":1}"#);
+    let request = build_frame(
+        KEY_REQUEST,
+        br#"{"Action":"","ActionData":"","ActionNew":1}"#,
+    );
     let remote = loopback(SERVICE_PORT);
     let sent = unsafe {
         win::sendto(
@@ -457,7 +464,10 @@ mod tests {
         let bytes = build_frame(KEY_EVENT, body.as_bytes());
         assert_eq!(bytes[0], 0x00);
         assert_eq!(bytes[1], 0x03);
-        assert_eq!(u16::from_be_bytes([bytes[2], bytes[3]]) as usize, body.len());
+        assert_eq!(
+            u16::from_be_bytes([bytes[2], bytes[3]]) as usize,
+            body.len()
+        );
         let (key, parsed) = parse_frame(&bytes).unwrap();
         assert_eq!(key, KEY_EVENT);
         assert_eq!(parsed, body);
@@ -476,7 +486,8 @@ mod tests {
         assert_eq!(reading.charging, None);
         assert!(reading.detail.contains("BatteryPercent=0"));
 
-        let not_ready = "{\"24\":{\"BatteryPercent\":-1,\"GameHadleName\":\"k2\",\"IsConnect\":true}}";
+        let not_ready =
+            "{\"24\":{\"BatteryPercent\":-1,\"GameHadleName\":\"k2\",\"IsConnect\":true}}";
         let reading = event_reading(not_ready).unwrap();
         assert_eq!(reading.percent, None);
         assert!(reading.detail.contains("BatteryPercent=-1"));
@@ -494,7 +505,8 @@ mod tests {
     fn other_devices_and_disconnected_entries_are_not_present() {
         let other = "{\"25\":{\"GameHadleName\":\"k1\",\"BatteryPercent\":80,\"IsConnect\":true}}";
         assert!(!event_reading(other).unwrap().present);
-        let offline = "{\"24\":{\"GameHadleName\":\"k2\",\"BatteryPercent\":0,\"IsConnect\":false}}";
+        let offline =
+            "{\"24\":{\"GameHadleName\":\"k2\",\"BatteryPercent\":0,\"IsConnect\":false}}";
         assert!(!event_reading(offline).unwrap().present);
         assert!(event_reading("not json").is_none());
     }
