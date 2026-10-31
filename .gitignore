@@ -4,6 +4,7 @@
 /exports/
 /tools/usbpcap/
 /tools/*.exe
+/tools/__pycache__/
 *.log
 /docs/**/*.bmp
 /docs/**/*.zip
