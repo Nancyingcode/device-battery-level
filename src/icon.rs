@@ -94,11 +94,12 @@ impl Style {
     }
 }
 
-/// Device family: the silhouette differs so the two tray icons never look alike.
+/// Device family: each device has a distinct silhouette in the tray.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
     Mouse,
     Headset,
+    Gamepad,
 }
 
 pub struct PixelImage {
@@ -595,6 +596,7 @@ fn render_badge(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent:
     match glyph {
         Glyph::Mouse => raster.paint(fill, round_rect(margin, margin, s - margin, s - margin, s * 0.30)),
         Glyph::Headset => raster.paint(fill, disc(s * 0.5, s * 0.5, s * 0.5 - margin)),
+        Glyph::Gamepad => raster.paint(fill, round_rect(margin, s * 0.10, s - margin, s * 0.90, s * 0.20)),
     }
     draw_label(
         raster,
@@ -633,7 +635,7 @@ fn render_ring(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent: 
             }
             (radius - stroke * 0.5) * 1.45
         }
-        Glyph::Mouse => {
+        Glyph::Mouse | Glyph::Gamepad => {
             let half_extent = c - stroke * 0.5 - s * 0.01;
             let corner = s * 0.30;
             raster.paint(
@@ -674,7 +676,7 @@ fn render_capsule(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percen
     let level = percent.map(|value| value.min(100) as f32 / 100.0);
     let inset = (s * 0.055).max(0.7);
     match glyph {
-        Glyph::Mouse => {
+        Glyph::Mouse | Glyph::Gamepad => {
             let height = s * 0.44;
             let x0 = s * 0.06;
             let x1 = s * 0.88;
@@ -801,6 +803,41 @@ fn device_accent(tone: Tone, dark_taskbar: bool) -> Rgb {
     }
 }
 
+// A rounded body with two tapered grips leaves the lower centre open, so the
+// controller remains distinct from the mouse even at the smallest tray size.
+fn gamepad_sdf(x: f32, y: f32) -> f32 {
+    let body = rounded_box_sdf(x, y, 8.0, 6.6, 4.8, 2.8, 2.5);
+    let grip = |cx: f32, angle: f32| {
+        let dx = x - cx;
+        let dy = y - 8.1;
+        let (sin, cos) = angle.sin_cos();
+        rounded_box_sdf(dx * cos + dy * sin, -dx * sin + dy * cos,
+            0.0, 0.0, 2.25, 4.35, 2.0)
+    };
+    body.min(grip(3.8, 0.23)).min(grip(12.2, -0.23))
+}
+
+fn render_gamepad(raster: &mut Raster, s: f32, percent: Option<u8>, track: Paint,
+    solid: Paint, outline: Paint, line: Paint) {
+    let k = s / 16.0;
+    let inside = |x: f32, y: f32| gamepad_sdf(x / k, y / k) <= -0.65;
+    raster.paint(track, inside);
+    match percent {
+        Some(value) => {
+            let fill_top = (12.6 - 9.5 * value as f32 / 100.0) * k;
+            raster.paint(solid, |x, y| inside(x, y) && y >= fill_top);
+        }
+        None => raster.paint(solid,
+            stroke_segment(6.8 * k, 7.9 * k, 9.2 * k, 7.9 * k, 1.0 * k)),
+    }
+    raster.paint(outline, |x, y| gamepad_sdf(x / k, y / k).abs() <= 0.55);
+    raster.paint(line, stroke_segment(3.1 * k, 6.5 * k, 5.5 * k, 6.5 * k, 0.9 * k));
+    raster.paint(line, stroke_segment(4.3 * k, 5.3 * k, 4.3 * k, 7.7 * k, 0.9 * k));
+    for (x, y) in [(11.1, 5.7), (12.7, 7.1)] {
+        raster.paint(line, disc(x * k, y * k, 0.65 * k));
+    }
+}
+
 /// The approved artwork uses the device interiors as level indicators, leaving
 /// the silhouette intact so devices remain recognisable in a 16 px tray slot.
 fn render_device(
@@ -826,6 +863,7 @@ fn render_device(
     let outline = if tone == Tone::Low { solid } else { line };
 
     match glyph {
+        Glyph::Gamepad => render_gamepad(raster, s, percent, track, solid, outline, line),
         Glyph::Mouse => {
             let inside = round_rect(4.35 * k, 1.4 * k, 11.65 * k, 14.6 * k, 3.65 * k);
             raster.paint(track, &inside);
@@ -1035,7 +1073,7 @@ mod tests {
     fn device_fill_stays_inside_the_silhouette_at_all_tray_sizes() {
         for size in [16, 20, 24, 32, 40, 48] {
             for light in [false, true] {
-                for glyph in [Glyph::Mouse, Glyph::Headset] {
+                for glyph in [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad] {
                     let unknown = device_image(glyph, None, size, light);
                     for level in [0, 12, 35, 57, 100] {
                         let image = device_image(glyph, Some(level), size, light);
@@ -1047,6 +1085,7 @@ mod tests {
                         let empty_space = match glyph {
                             Glyph::Mouse => (2.0, 14.5),
                             Glyph::Headset => (8.0, 14.5),
+                            Glyph::Gamepad => (8.0, 14.5),
                         };
                         assert_eq!(pixel_at(&image, empty_space.0, empty_space.1), 0);
                     }
@@ -1056,11 +1095,11 @@ mod tests {
     }
 
     #[test]
-    fn increasing_charge_increases_the_filled_area_for_both_devices() {
+    fn increasing_charge_increases_the_filled_area_for_all_devices() {
         for light in [false, true] {
             let (r, g, b) = device_accent(Tone::Good, !light);
             let fill_rgb = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
-            for glyph in [Glyph::Mouse, Glyph::Headset] {
+            for glyph in [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad] {
                 let mut previous = 0;
                 for level in [50, 57, 75, 100] {
                     let image = device_image(glyph, Some(level), 48, light);
@@ -1077,12 +1116,13 @@ mod tests {
     #[test]
     fn unknown_battery_has_an_internal_marker_instead_of_an_empty_level() {
         for light in [false, true] {
-            for glyph in [Glyph::Mouse, Glyph::Headset] {
+            for glyph in [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad] {
                 let unknown = device_image(glyph, None, 48, light);
                 let empty = device_image(glyph, Some(0), 48, light);
                 let marker = match glyph {
                     Glyph::Mouse => (8.0, 9.5),
                     Glyph::Headset => (3.4, 11.05),
+                    Glyph::Gamepad => (8.0, 7.9),
                 };
                 assert!(pixel_at(&unknown, marker.0, marker.1) >> 24 > pixel_at(&empty, marker.0, marker.1) >> 24);
             }

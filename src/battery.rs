@@ -73,6 +73,7 @@ impl Reading {
             (Some(value), Some(true)) => format!("{value}% 充电中"),
             (Some(value), _) => format!("{value}%"),
             (None, _) if !self.present => String::from("未连接"),
+            (None, Some(true)) => String::from("充电中"),
             (None, _) => String::from("不可读"),
         }
     }
