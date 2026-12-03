@@ -11,6 +11,7 @@
 //!   tray (default)   notification-area icons, one per device (no console)
 //!   once             read all devices once and print the result
 //!   apex4-probe      query Flydigi Apex 4 identity and battery
+//!   k7-probe         query MCHOSE K7 V2 Ultra+ receiver identity and battery
 //!   probe            HID++ / vendor capability probe dump
 //!   listen <secs>    passive input-report capture for the K02BS
 //!   vendor-probe     controlled vendor-frame probe for the K02BS
@@ -41,6 +42,7 @@ mod instance;
 mod k02bs;
 mod log;
 mod logi;
+mod mchose;
 mod preview;
 mod probe;
 mod tray;
@@ -64,6 +66,7 @@ fn main() {
         "k02bs-query" => "query",
         "bt-probe" => "bt",
         "apex4-probe" => "apex4",
+        "k7-probe" => "k7",
         "icon-preview" => "preview",
         "icon-styles" => "styles",
         _ => "tray",
@@ -99,6 +102,7 @@ fn main() {
             let g703 = battery::read_g703();
             let k02bs = battery::read_k02bs();
             let apex4 = flydigi::read_battery();
+            let k7 = mchose::read_battery(false);
             logln!("G703 LIGHTSPEED : {:<10} [{}]", g703.summary(), g703.detail);
             logln!(
                 "K02BS           : {:<10} [{}]",
@@ -110,7 +114,22 @@ fn main() {
                 apex4.summary(),
                 apex4.detail
             );
+            logln!("{} · {} [{}]", mchose::NAME, k7.summary(), k7.detail);
             0
+        }
+        "k7-probe" => {
+            let reading = mchose::read_battery(true);
+            logln!(
+                "{} · {} [{}]",
+                mchose::NAME,
+                reading.summary(),
+                reading.detail
+            );
+            if reading.percent.is_some() {
+                0
+            } else {
+                1
+            }
         }
         "apex4-probe" => {
             flydigi::probe();
@@ -173,7 +192,7 @@ fn main() {
         }
         other => {
             logln!(
-                "unknown mode '{other}'; modes: tray, once, probe, apex4-probe, listen <secs>, vendor-probe, k02bs-scan, k02bs-caps, k02bs-query, bt-probe, icon-preview [path]"
+                "unknown mode '{other}'; modes: tray, once, probe, apex4-probe, k7-probe, listen <secs>, vendor-probe, k02bs-scan, k02bs-caps, k02bs-query, bt-probe, icon-preview [path]"
             );
             2
         }

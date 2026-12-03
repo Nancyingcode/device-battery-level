@@ -9,6 +9,7 @@
 | 罗技 G703 LIGHTSPEED | 接收器 `USB\VID_046D&PID_C539` | HID++ 2.0，特性 `0x1001`（电压） | **可读**：`0E CB` → 3787 mV → 57% |
 | 西伯利亚 K02BS（2.4G） | 接收器 `USB\VID_10D6&PID_4801` | 厂商集合 `0xFF90` / `0xFF82`（各 64 字节） | **不可读**：接收器不推送电量（证据见「K02BS 的限制」） |
 | 西伯利亚 K02BS（蓝牙） | 经典蓝牙 | Windows Hands-Free AG 节点的电量属性（SetupAPI） | **可读：50%**，与 Windows 蓝牙设备卡片一致 |
+| 迈从 K7 V2 Ultra+ | 2.4G 接收器 `3837:1018` | 厂商 HID 设备信息 `0x0900` | 82% 和 83% 两次读数均与 M HUB 一致，放上底座后读到 86% 充电中 |
 | 飞智八爪鱼 4（XInput） | 2.4G / USB，`045E:028E` | XInput 使用空间站 4.x 管道，缺失时回退 3.x 本地 UDP；DInput 使用原生 HID | **恢复可读**：2026-11-01 07:24，驱动路径修复后通过 4.x 服务连续三次读到 4/5 档（约 80%）；空间站前端需完全退出，后台保留 |
 
 G703 的电量换算说明：该接收器上的鼠标只暴露 HID++ 电压特性 `0x1001`，不提供 `0x1000`（BATTERY_LEVEL）或 `0x1004`（UNIFIED_BATTERY）。程序对返回的两个字节同时试小端/大端，只接受落在 2800–4600 mV 合理区间的那个（实测 `0E CB` 只有大端 0x0ECB=3787 mV 合理），再按单节锂电放电曲线换算成百分比，并在日志里写明用了哪种字节序与原始字节。**所以 G703 的百分比是电压估算值，不是设备上报的精确百分比。**
@@ -72,7 +73,8 @@ $env:BATTERY_VIEWER_ICON_STYLE = 'ring'   # badge | ring | capsule | device（�
 
 ```powershell
 target\release\battery-viewer.exe                 # 托盘模式（默认）
-target\release\battery-viewer.exe once            # 读一次并打印三台设备
+target\release\battery-viewer.exe once            # 读一次并打印四台设备
+target\release\battery-viewer.exe k7-probe        # 迈从 2.4G 接收器能力、设备信息回包和电量
 target\release\battery-viewer.exe apex4-probe     # 飞智接口与电量来源诊断
 target\release\battery-viewer.exe probe           # HID++ / 厂商集合能力探测
 target\release\battery-viewer.exe listen 30       # 被动监听 K02BS 输入报文（秒）
@@ -84,9 +86,9 @@ target\release\battery-viewer.exe icon-preview docs\icon-preview.bmp
 
 托盘行为：
 
-- 三个图标：默认 `device` 样式——G703 的鼠标机身、K02BS 的双侧耳罩、八爪鱼 4 的手柄机身内部直接填充电量，悬浮提示和右键菜单显示电量详情；也可通过 `BATTERY_VIEWER_ICON_STYLE` 选择 `badge` / `ring` / `capsule` 样式
+- 四个图标各自显示设备电量。默认 `device` 样式在 G703 和 K7 的鼠标机身、K02BS 的耳罩、八爪鱼 4 的手柄机身内填充电量。悬停可查看设备名和百分比。
 - 颜色：≥50% 绿、20–49% 黄、<20% 红、读不到为灰
-- 左键单击立即刷新；右键菜单显示三台设备电量详情 + 立即刷新 + 退出
+- 左键单击立即刷新，右键菜单显示四台设备的电量、立即刷新和退出
 - 后台每 10 秒轮询一次，轮询跑在独立线程，不阻塞消息循环
 - 日志：`logs\tray-<时间戳>.log`
 
@@ -94,8 +96,16 @@ target\release\battery-viewer.exe icon-preview docs\icon-preview.bmp
 
 Windows 11 默认会把新的通知区图标折叠进「隐藏的图标」面板。要固定显示：
 
-- 设置 → 个性化 → 任务栏 → 其他系统托盘图标 → 把 `G703 LIGHTSPEED`、`西伯利亚 K02BS` 和 `飞智八爪鱼 4` 打开；或
-- 从任务栏溢出面板把三个图标拖到任务栏上。
+- 在设置 → 个性化 → 任务栏 → 其他系统托盘图标中，打开需要常显的设备图标。
+- 也可以从任务栏溢出面板把图标拖到任务栏上。
+
+## 迈从 K7 V2 Ultra+ 的 2.4G 电量
+
+`k7-probe`、`once` 和托盘共用同一读取逻辑。在接收器的 `FF01:0001` 集合上通过 `0x4D` 输入、输出报告查询鼠标身份、电量和充电状态。运行时无需 M HUB。协议依据见 [MCHOSE 设备信息报文](https://github.com/HifumiDaisuki01/MchoseBatteryTray/blob/main/PROTOCOL.md)。
+
+本机接收器为 `3837:1018`，HID 产品名为 `MCHOSE K7 V2 Ultra+`，M HUB 型号与之相符。它回报的鼠标身份是 `3837:4026`，因此仅在接收器和产品名同时匹配时接受该身份。对于回报标准型号 `3837:4028` 的设备，程序也识别 `1018` 和 `1014` 接收器。后者尚未经本项目实机验证。
+
+本机关掉鼠标且保留接收器时，回包的载荷变为单字节 `FF`。此时托盘清除百分比，悬浮提示显示“接收器在位，鼠标未就绪”。重新开机后，托盘下一轮读到 83%，充电标记已清除。拔下接收器后，托盘和 `once` 均显示“未连接”。插回并唤醒鼠标后，同一托盘进程自动恢复到 83%。
 
 ## 飞智八爪鱼 4 的读取范围
 
@@ -222,10 +232,11 @@ python -B -m unittest discover -s tools -p "test_report_dump.py" -v
 | `src/win.rs` | 手写 Win32 绑定（HID / SetupAPI / 窗口 / 通知区 / GDI） |
 | `src/hid.rs` | HID 顶层集合枚举、报告描述符解析、输出报文写入、带超时的输入报文读取 |
 | `src/logi.rs` | HID++ 通信（0x11 长报文 + 0x10 短报文），特性/设备名查询 |
+| `src/mchose.rs` | 迈从 K7 V2 Ultra+ 的 2.4G HID 查询、身份核对和电量解析 |
 | `src/battery.rs` | G703 电量读取（电压→百分比）、K02BS 的存在性检测、蓝牙/2.4G 仲裁与受控探测 |
 | `src/bt.rs` | 蓝牙电量：BTHPORT 配对身份、完整 devnode 匹配、SetupAPI 电量属性、蓝牙连接状态与 `bt-probe` 诊断 |
 | `src/icon.rs` | 程序绘制托盘图标（32 bpp DIB → HICON） |
-| `src/tray.rs` | 通知区窗口、双图标、右键菜单、10 秒轮询线程 |
+| `src/tray.rs` | 通知区窗口、设备图标、右键菜单、10 秒轮询线程 |
 | `src/preview.rs` | 图标预览图导出（BMP） |
 | `src/probe.rs` | 能力探测与被动监听 |
 | `src/log.rs` / `src/util.rs` | 日志（stdout + `logs\*.log`）、UTF-16 与十六进制工具 |

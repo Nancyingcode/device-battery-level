@@ -47,7 +47,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    fn absent(detail: &str) -> Reading {
+    pub(crate) fn absent(detail: &str) -> Reading {
         Reading {
             percent: None,
             charging: None,
@@ -57,7 +57,7 @@ impl Reading {
         }
     }
 
-    fn unknown(detail: &str) -> Reading {
+    pub(crate) fn unknown(detail: &str) -> Reading {
         Reading {
             percent: None,
             charging: None,

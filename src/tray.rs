@@ -18,13 +18,14 @@ const ID_EXIT: usize = 1;
 const ID_REFRESH: usize = 100;
 const POLL_MS: u32 = 10_000;
 
-const DEVICES: [(&str, Glyph); 3] = [
+const DEVICES: [(&str, Glyph); 4] = [
     ("G703 LIGHTSPEED", Glyph::Mouse),
     ("西伯利亚 K02BS", Glyph::Headset),
     ("飞智八爪鱼 4", Glyph::Gamepad),
+    (crate::mchose::NAME, Glyph::Mouse),
 ];
 
-static SNAPSHOT: Mutex<Option<[Reading; 3]>> = Mutex::new(None);
+static SNAPSHOT: Mutex<Option<[Reading; DEVICES.len()]>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ICON_CACHE: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
@@ -75,6 +76,7 @@ fn request_refresh(hwnd: usize) {
         let g703 = battery::read_g703();
         let k02bs = battery::read_k02bs();
         let apex4 = crate::flydigi::read_battery();
+        let k7 = crate::mchose::read_battery(false);
         logln!(
             "[tray] polled: G703 {} / K02BS {} [{}] / 八爪鱼 4 {} [{}]",
             g703.summary(),
@@ -84,7 +86,7 @@ fn request_refresh(hwnd: usize) {
             apex4.detail
         );
         if let Ok(mut slot) = SNAPSHOT.lock() {
-            *slot = Some([g703, k02bs, apex4]);
+            *slot = Some([g703, k02bs, apex4, k7]);
         }
         BUSY.store(false, Ordering::SeqCst);
         unsafe {
@@ -119,7 +121,9 @@ unsafe fn apply_snapshot(hwnd: win::Handle) {
         }
         data.hIcon = icon;
         let mut tip = format!("{name} · {}", reading.summary());
-        if matches!(glyph, Glyph::Gamepad) {
+        if matches!(glyph, Glyph::Gamepad)
+            || (*name == crate::mchose::NAME && reading.percent.is_none())
+        {
             tip.push('\n');
             tip.push_str(&reading.detail);
         }
@@ -277,7 +281,7 @@ fn log_tray_startup_notes() {
         POLL_MS
     );
     logln!(
-        "[tray] self-check: NIM_ADD/NIM_SETVERSION results are logged below; if the icons are missing on the taskbar, Windows 11 folded them into \"show hidden icons\" -> Settings > Personalization > Taskbar > Other system tray icons, switch G703 LIGHTSPEED, 西伯利亚 K02BS and 飞智八爪鱼 4 on (the app itself changes no registry key and no system setting)"
+        "[tray] self-check: NIM_ADD/NIM_SETVERSION results are logged below; if icons are folded, enable them in Settings > Personalization > Taskbar > Other system tray icons"
     );
 }
 
@@ -351,10 +355,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn icon_cache_keeps_styles_devices_and_levels_separate() {
+    fn icon_cache_keeps_styles_shapes_and_levels_separate() {
         let mut keys = HashSet::new();
         for style in icon::Style::all() {
-            for (_, glyph) in DEVICES {
+            for glyph in [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad] {
                 for percent in (0..=100).map(Some).chain([None]) {
                     for charging in [false, true] {
                         assert!(keys.insert(icon_key(style, glyph, percent, charging)));
