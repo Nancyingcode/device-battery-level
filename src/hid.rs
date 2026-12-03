@@ -428,6 +428,36 @@ pub struct OutputWriter {
 }
 
 impl OutputWriter {
+    /// A stalled receiver must not hold up the other devices in the tray poll.
+    pub fn send_with_timeout(path: &str, report: &[u8], timeout_ms: u32) -> bool {
+        let Some(handle) = open_handle(path, win::GENERIC_WRITE, win::FILE_FLAG_OVERLAPPED) else {
+            return false;
+        };
+        unsafe {
+            let mut ov: win::Overlapped = std::mem::zeroed();
+            let mut written = 0;
+            // This handle has only one pending operation, so it can be waited on directly.
+            let mut ok = win::WriteFile(
+                handle,
+                report.as_ptr().cast(),
+                report.len() as u32,
+                &mut written,
+                &mut ov,
+            ) != 0;
+            if !ok && win::GetLastError() == win::ERROR_IO_PENDING {
+                if win::WaitForSingleObject(handle, timeout_ms) == win::WAIT_OBJECT_0 {
+                    ok = win::GetOverlappedResult(handle, &mut ov, &mut written, 0) != 0;
+                } else {
+                    win::CancelIoEx(handle, &mut ov);
+                    // The kernel owns the borrowed buffer until cancellation completes.
+                    win::GetOverlappedResult(handle, &mut ov, &mut written, 1);
+                }
+            }
+            win::CloseHandle(handle);
+            ok && written as usize == report.len()
+        }
+    }
+
     pub fn open(path: &str, len: usize) -> Option<OutputWriter> {
         if len < 2 {
             return None;
