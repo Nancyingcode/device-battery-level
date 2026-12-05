@@ -68,25 +68,34 @@ fn write_wide(destination: &mut [u16], text: &str) {
     destination[index] = 0;
 }
 
+fn poll_summary([g703, k02bs, apex4, k7]: &[Reading; DEVICES.len()]) -> String {
+    format!(
+        "[tray] polled: G703 {} / K02BS {} [{}] / 八爪鱼 4 {} [{}] / {} {} [{}]",
+        g703.summary(),
+        k02bs.summary(),
+        k02bs.detail,
+        apex4.summary(),
+        apex4.detail,
+        crate::mchose::NAME,
+        k7.summary(),
+        k7.detail
+    )
+}
+
 fn request_refresh(hwnd: usize) {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
     thread::spawn(move || {
-        let g703 = battery::read_g703();
-        let k02bs = battery::read_k02bs();
-        let apex4 = crate::flydigi::read_battery();
-        let k7 = crate::mchose::read_battery(false);
-        logln!(
-            "[tray] polled: G703 {} / K02BS {} [{}] / 八爪鱼 4 {} [{}]",
-            g703.summary(),
-            k02bs.summary(),
-            k02bs.detail,
-            apex4.summary(),
-            apex4.detail
-        );
+        let readings = [
+            battery::read_g703(),
+            battery::read_k02bs(),
+            crate::flydigi::read_battery(),
+            crate::mchose::read_battery(false),
+        ];
+        crate::log::emit(&poll_summary(&readings));
         if let Ok(mut slot) = SNAPSHOT.lock() {
-            *slot = Some([g703, k02bs, apex4, k7]);
+            *slot = Some(readings);
         }
         BUSY.store(false, Ordering::SeqCst);
         unsafe {
@@ -353,6 +362,35 @@ pub fn run() -> i32 {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn poll_summary_includes_k7_status_and_diagnostic() {
+        let charging = Reading {
+            percent: Some(86),
+            charging: Some(true),
+            ..Reading::unknown("2.4G · 3837:4026 · link=2 charge=1")
+        };
+        for (k7, expected) in [
+            (charging, "86% 充电中 [2.4G · 3837:4026 · link=2 charge=1]"),
+            (
+                Reading::unknown("接收器在位，鼠标未就绪"),
+                "不可读 [接收器在位，鼠标未就绪]",
+            ),
+            (
+                Reading::absent("2.4G 接收器未连接"),
+                "未连接 [2.4G 接收器未连接]",
+            ),
+        ] {
+            let readings = [
+                Reading::absent(""),
+                Reading::absent(""),
+                Reading::absent(""),
+                k7,
+            ];
+            assert!(poll_summary(&readings)
+                .ends_with(&format!(" / {} {expected}", crate::mchose::NAME)));
+        }
+    }
 
     #[test]
     fn icon_cache_keeps_styles_shapes_and_levels_separate() {
