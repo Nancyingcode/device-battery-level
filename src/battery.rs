@@ -324,18 +324,30 @@ fn poll_g703(channel: &Channel) -> Option<Reading> {
 }
 
 fn voltage_reading(base: &str, millivolts: u16, order: &str, raw: &str, reply: &[u8]) -> Reading {
-    let percent = percent_from_mv(millivolts);
-    let charging = if reply.len() > 2 && reply[2] <= 1 {
-        Some(reply[2] == 1)
+    // 0x1001 uses bit 7 for external power and bits 0..2 for charge status.
+    // Charge voltage can reach 4200 mV before charging finishes, so only the
+    // device's full status may produce 100% (Linux hidpp20_battery_map_status_voltage).
+    let (charging, full, status) = match reply.get(2).copied() {
+        Some(flags) if flags & 0x80 == 0 => (Some(false), false, "未充电"),
+        Some(flags) => match flags & 0x07 {
+            0 => (Some(true), false, "充电中"),
+            1 => (Some(false), true, "已充满"),
+            2 => (Some(false), false, "已接电，未充电"),
+            _ => (None, false, "充电状态未知"),
+        },
+        None => (None, false, "充电状态未知"),
+    };
+    let percent = if full {
+        100
     } else {
-        None
+        percent_from_mv(millivolts).min(99)
     };
     Reading {
         percent: Some(percent),
         charging,
         present: true,
         stale: false,
-        detail: format!("{base} · 0x1001 {millivolts} mV（{order}）原始 {raw}"),
+        detail: format!("{base} · 0x1001 {millivolts} mV（{order}）原始 {raw} · {status}"),
     }
 }
 
@@ -547,6 +559,56 @@ fn vendor_query(path: &str, in_len: usize, out_len: usize) -> Option<Reading> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod g703_tests {
+    use super::voltage_reading;
+
+    #[test]
+    fn charging_at_4200_mv_is_not_a_full_battery() {
+        let reading = voltage_reading("HID++", 4200, "大端", "10 68 80", &[0x10, 0x68, 0x80]);
+        assert_eq!(reading.percent, Some(99));
+        assert_eq!(reading.charging, Some(true));
+        assert_eq!(reading.summary(), "99% 充电中");
+    }
+
+    #[test]
+    fn voltage_flags_require_external_power_and_a_recognised_status() {
+        for flags in 0..=u8::MAX {
+            let reading = voltage_reading("HID++", 4200, "大端", "", &[0x10, 0x68, flags]);
+            let expected = match (flags & 0x80, flags & 0x07) {
+                (0, _) => (Some(false), Some(99)),
+                (_, 0) => (Some(true), Some(99)),
+                (_, 1) => (Some(false), Some(100)),
+                (_, 2) => (Some(false), Some(99)),
+                _ => (None, Some(99)),
+            };
+            assert_eq!(
+                (reading.charging, reading.percent),
+                expected,
+                "flags {flags:#04X}"
+            );
+        }
+    }
+
+    #[test]
+    fn full_status_overrides_the_voltage_estimate() {
+        let reading = voltage_reading("HID++", 4100, "大端", "10 04 81", &[0x10, 0x04, 0x81]);
+        assert_eq!(reading.percent, Some(100));
+        assert_eq!(reading.charging, Some(false));
+        assert!(reading.detail.ends_with("已充满"));
+    }
+
+    #[test]
+    fn missing_flags_do_not_claim_charging_or_full() {
+        let reading = voltage_reading("HID++", 4200, "大端", "10 68", &[0x10, 0x68]);
+        assert_eq!(reading.percent, Some(99));
+        assert_eq!(reading.charging, None);
+        let discharging = voltage_reading("HID++", 3787, "大端", "0E CB 00", &[0x0E, 0xCB, 0]);
+        assert_eq!(discharging.percent, Some(57));
+        assert_eq!(discharging.charging, Some(false));
+    }
 }
 
 #[cfg(test)]

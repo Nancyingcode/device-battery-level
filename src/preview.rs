@@ -2,7 +2,8 @@
 //! enlarged so the anti-aliased pixels stay visible.
 //!
 //! Sheet layout (one file per style):
-//!   rows: G703, K02BS, Apex 4; each at 57 %, 35 %, 12 %, 100 %, 0 % and unknown
+//!   rows: G703, K02BS, Apex 4; each at 57 %, 35 %, 12 %, 100 %, 0 %, unknown,
+//!         charging at 99 % and charging without a percentage
 //!   columns: 16, 20, 24, 32, 40 and 48 px slot sizes
 
 use crate::icon::{self, Glyph, PixelImage, Style};
@@ -10,7 +11,16 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 
 const SIZES: [i32; 6] = [16, 20, 24, 32, 40, 48];
-const STATES: [Option<u8>; 6] = [Some(57), Some(35), Some(12), Some(100), Some(0), None];
+const STATES: [(Option<u8>, bool); 8] = [
+    (Some(57), false),
+    (Some(35), false),
+    (Some(12), false),
+    (Some(100), false),
+    (Some(0), false),
+    (None, false),
+    (Some(99), true),
+    (None, true),
+];
 const GLYPHS: [Glyph; 3] = [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad];
 const CELL: i32 = 48;
 const PAD: i32 = 6;
@@ -56,12 +66,12 @@ fn sheet(style: Style, path: &str) -> bool {
     let mut sheet = vec![background; (width * height) as usize];
 
     for (glyph_index, glyph) in GLYPHS.iter().enumerate() {
-        for (state_index, state) in STATES.iter().enumerate() {
+        for (state_index, (percent, charging)) in STATES.iter().enumerate() {
             let row = (glyph_index * STATES.len() + state_index) as i32;
             let top = PAD + row * (CELL + PAD);
             let mut left = PAD;
             for size in SIZES {
-                let image = icon::render_styled(style, *glyph, *state, size);
+                let image = icon::render_styled(style, *glyph, *percent, *charging, size);
                 let offset_y = top + (CELL - size) / 2;
                 blend_into(&mut sheet, width, height, &image, left, offset_y);
                 left += size + PAD;
@@ -84,7 +94,7 @@ fn sheet(style: Style, path: &str) -> bool {
     match write_bmp(path, big_w, big_h, &big) {
         Ok(()) => {
             logln!(
-                "[preview] {} sheet -> {path} ({big_w}x{big_h}; columns {SIZES:?} px at {ZOOM}x; rows G703, K02BS, Apex 4; each 57/35/12/100/0/unknown)",
+                "[preview] {} sheet -> {path} ({big_w}x{big_h}; columns {SIZES:?} px at {ZOOM}x; rows G703, K02BS, Apex 4; each 57/35/12/100/0/unknown/charging99/chargingUnknown)",
                 style.label()
             );
             true

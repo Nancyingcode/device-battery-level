@@ -577,7 +577,41 @@ fn draw_label(
     }
 }
 
-fn render_badge(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent: Option<u8>) {
+fn draw_bolt(raster: &mut Raster, cx: f32, cy: f32, w: f32, h: f32, paint: Paint) {
+    let points = [
+        (0.15, -0.5),
+        (-0.5, 0.08),
+        (0.05, 0.08),
+        (-0.15, 0.5),
+        (0.5, -0.08),
+        (-0.05, -0.08),
+    ];
+    raster.paint(paint, |x, y| {
+        let x = (x - cx) / w;
+        let y = (y - cy) / h;
+        let mut inside = false;
+        let mut previous = points[points.len() - 1];
+        for &(px, py) in &points {
+            if (py > y) != (previous.1 > y) {
+                let crossing = px + (y - py) * (previous.0 - px) / (previous.1 - py);
+                if x < crossing {
+                    inside = !inside;
+                }
+            }
+            previous = (px, py);
+        }
+        inside
+    });
+}
+
+fn render_badge(
+    raster: &mut Raster,
+    glyph: Glyph,
+    s: f32,
+    accent: Rgb,
+    percent: Option<u8>,
+    charging: bool,
+) {
     let margin = s * 0.02;
     let fill = Paint::solid(accent, 1.0);
     match glyph {
@@ -591,6 +625,10 @@ fn render_badge(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent:
             round_rect(margin, s * 0.10, s - margin, s * 0.90, s * 0.20),
         ),
     }
+    if charging {
+        draw_bolt(raster, s * 0.5, s * 0.5, s * 0.40, s * 0.66, Paint::white());
+        return;
+    }
     draw_label(
         raster,
         percent,
@@ -602,7 +640,14 @@ fn render_badge(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent:
     );
 }
 
-fn render_ring(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent: Option<u8>) {
+fn render_ring(
+    raster: &mut Raster,
+    glyph: Glyph,
+    s: f32,
+    accent: Rgb,
+    percent: Option<u8>,
+    charging: bool,
+) {
     let stroke = (s * 0.11).clamp(1.6, 4.0);
     let c = s * 0.5;
     let track = Paint::solid(accent, 0.22);
@@ -652,6 +697,10 @@ fn render_ring(raster: &mut Raster, glyph: Glyph, s: f32, accent: Rgb, percent: 
             (half_extent - stroke * 0.5) * 1.62
         }
     };
+    if charging {
+        draw_bolt(raster, c, c, inner * 0.55, inner * 0.90, solid);
+        return;
+    }
     draw_label(
         raster,
         percent,
@@ -861,10 +910,15 @@ fn render_device(
     s: f32,
     percent: Option<u8>,
     light_taskbar: bool,
+    charging: bool,
 ) {
     let k = s / 16.0;
     let percent = percent.map(|value| value.min(100));
-    let tone = tone_of(percent);
+    let tone = if charging {
+        Tone::Fair
+    } else {
+        tone_of(percent)
+    };
     let (ink, track_rgb) = if light_taskbar {
         (DEVICE_INK_LIGHT, DEVICE_TRACK_LIGHT)
     } else {
@@ -966,23 +1020,58 @@ fn render_device(
             }
         }
     }
+    if charging {
+        let (cy, width, height) = match glyph {
+            Glyph::Mouse => (10.0, 4.2, 6.8),
+            Glyph::Headset => (10.5, 4.0, 6.5),
+            Glyph::Gamepad => (7.5, 3.6, 5.5),
+        };
+        draw_bolt(raster, 8.0 * k, cy * k, width * k, height * k, solid);
+    }
 }
 
-pub fn render_styled(style: Style, glyph: Glyph, percent: Option<u8>, size: i32) -> PixelImage {
+pub fn render_styled(
+    style: Style,
+    glyph: Glyph,
+    percent: Option<u8>,
+    charging: bool,
+    size: i32,
+) -> PixelImage {
     let size = size.clamp(MIN_ICON_SIZE, MAX_ICON_SIZE);
     let s = size as f32;
     let mut raster = Raster::new(size, size);
-    let accent = tone_color(tone_of(percent));
+    // A charging device shows a bolt instead of a level: voltage-derived
+    // percentages near the top must not look like a completed charge.
+    let percent = if charging { Some(0) } else { percent };
+    let tone = if charging {
+        Tone::Fair
+    } else {
+        tone_of(percent)
+    };
+    let accent = tone_color(tone);
     match style {
-        Style::Badge => render_badge(&mut raster, glyph, s, accent, percent),
-        Style::Ring => render_ring(&mut raster, glyph, s, accent, percent),
-        Style::Capsule => render_capsule(&mut raster, glyph, s, accent, percent),
+        Style::Badge => render_badge(&mut raster, glyph, s, accent, percent, charging),
+        Style::Ring => render_ring(&mut raster, glyph, s, accent, percent, charging),
+        Style::Capsule => {
+            render_capsule(&mut raster, glyph, s, accent, percent);
+            if charging {
+                draw_bolt(
+                    &mut raster,
+                    s * 0.47,
+                    s * 0.47,
+                    s * 0.21,
+                    s * 0.34,
+                    Paint::solid(accent, 1.0),
+                );
+            }
+        }
         Style::Device => render_device(
             &mut raster,
             glyph,
             s,
             percent,
             win::light_taskbar().unwrap_or(true),
+            charging,
         ),
     }
     raster.to_image()
@@ -990,7 +1079,7 @@ pub fn render_styled(style: Style, glyph: Glyph, percent: Option<u8>, size: i32)
 
 /// Render at the taskbar slot size using the style from the environment.
 pub fn render(glyph: Glyph, percent: Option<u8>) -> PixelImage {
-    render_styled(Style::from_env(), glyph, percent, tray_icon_size())
+    render_styled(Style::from_env(), glyph, percent, false, tray_icon_size())
 }
 
 pub fn build_styled(
@@ -999,8 +1088,13 @@ pub fn build_styled(
     percent: Option<u8>,
     charging: bool,
 ) -> win::Handle {
-    let _ = charging;
-    to_hicon(&render_styled(style, glyph, percent, tray_icon_size()))
+    to_hicon(&render_styled(
+        style,
+        glyph,
+        percent,
+        charging,
+        tray_icon_size(),
+    ))
 }
 
 /// Build a notification-area icon for one device.
@@ -1071,7 +1165,7 @@ mod tests {
 
     fn device_image(glyph: Glyph, percent: Option<u8>, size: i32, light: bool) -> PixelImage {
         let mut raster = Raster::new(size, size);
-        render_device(&mut raster, glyph, size as f32, percent, light);
+        render_device(&mut raster, glyph, size as f32, percent, light, false);
         raster.to_image()
     }
 
@@ -1080,6 +1174,51 @@ mod tests {
         let px = (x * scale) as i32;
         let py = (y * scale) as i32;
         image.pixels[(py * image.width + px) as usize]
+    }
+
+    #[test]
+    fn charging_icons_stay_distinct_from_full_and_unknown_at_all_tray_sizes() {
+        for style in Style::all() {
+            for glyph in [Glyph::Mouse, Glyph::Headset, Glyph::Gamepad] {
+                for size in [16, 20, 24, 32, 40, 48] {
+                    let charging = render_styled(style, glyph, Some(99), true, size);
+                    let full = render_styled(style, glyph, Some(100), false, size);
+                    let unknown = render_styled(style, glyph, None, false, size);
+                    assert_ne!(charging.pixels, full.pixels);
+                    assert_ne!(charging.pixels, unknown.pixels);
+                    for percent in [Some(0), Some(100), None] {
+                        assert_eq!(
+                            charging.pixels,
+                            render_styled(style, glyph, percent, true, size).pixels
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn charging_mouse_has_an_amber_bolt_in_both_taskbar_themes() {
+        for light in [false, true] {
+            for size in [16, 20, 24, 32, 40, 48] {
+                let mut raster = Raster::new(size, size);
+                render_device(&mut raster, Glyph::Mouse, size as f32, Some(0), light, true);
+                let image = raster.to_image();
+                // At 16 px the bolt's edges blend with the neutral track;
+                // its warm colour must remain visible after supersampling.
+                let amber_pixels = image
+                    .pixels
+                    .iter()
+                    .filter(|p| {
+                        let r = (*p >> 16) & 0xFF;
+                        let g = (*p >> 8) & 0xFF;
+                        let b = *p & 0xFF;
+                        *p >> 24 > 0 && r > g && g > b
+                    })
+                    .count();
+                assert!(amber_pixels >= 3, "bolt lost at {size}px, light={light}");
+            }
+        }
     }
 
     #[test]
