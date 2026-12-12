@@ -3,8 +3,10 @@
 use crate::battery::{self, Reading};
 use crate::icon::{self, Glyph};
 use crate::panel;
+use crate::tray_icons::{self, DEVICES};
 use crate::util;
 use crate::win;
+use std::cell::Cell;
 use std::mem::size_of;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,12 +23,11 @@ const ID_PANEL: usize = 101;
 const TRAY_CLASS: &str = "BatteryViewerTrayWnd";
 const POLL_MS: u32 = 10_000;
 
-const DEVICES: [(&str, Glyph); 4] = [
-    ("G703 LIGHTSPEED", Glyph::Mouse),
-    ("西伯利亚 K02BS", Glyph::Headset),
-    ("飞智八爪鱼 4", Glyph::Gamepad),
-    (crate::mchose::NAME, Glyph::Mouse),
-];
+// Shell operations can fail. Track registrations separately from preferences
+// so the next battery update retries missing additions and pending removals.
+thread_local! {
+    static REGISTERED: Cell<[bool; DEVICES.len()]> = const { Cell::new([false; DEVICES.len()]) };
+}
 
 static SNAPSHOT: Mutex<Option<[Reading; DEVICES.len()]>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -107,75 +108,84 @@ fn request_refresh(hwnd: usize) {
     });
 }
 
-unsafe fn apply_snapshot(hwnd: win::Handle) {
+unsafe fn icon_data(hwnd: win::Handle, index: usize) -> win::NotifyIconDataW {
+    let mut data: win::NotifyIconDataW = std::mem::zeroed();
+    data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = (index + 1) as u32;
+    data
+}
+
+pub unsafe fn sync_icons(hwnd: win::Handle) {
     let snapshot = match SNAPSHOT.lock() {
         Ok(guard) => guard.clone(),
         Err(_) => None,
     };
-    let Some(devices) = snapshot else {
-        return;
-    };
-    for (index, (name, glyph)) in DEVICES.iter().enumerate() {
-        let reading = &devices[index];
-        let charging = reading.charging.unwrap_or(false);
-        let mut data: win::NotifyIconDataW = std::mem::zeroed();
-        data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
-        data.hWnd = hwnd;
-        data.uID = (index + 1) as u32;
-        data.uFlags = win::NIF_ICON | win::NIF_TIP | win::NIF_SHOWTIP;
-        let icon = icon_for(*glyph, reading.percent, charging);
-        if win::bad_handle(icon) {
-            logln!(
-                "[tray] {name}: HICON creation FAILED for {:?} (err {})",
-                reading.percent,
-                win::GetLastError()
-            );
+    let visible = tray_icons::visible();
+    let mut registered = REGISTERED.get();
+    for (index, device) in DEVICES.iter().enumerate() {
+        if !visible[index] {
+            if registered[index] {
+                let removed = win::Shell_NotifyIconW(win::NIM_DELETE, &icon_data(hwnd, index));
+                registered[index] = removed == 0;
+                logln!("[tray] {}: NIM_DELETE={}", device.name, removed != 0);
+            }
+            continue;
         }
-        data.hIcon = icon;
+        let reading = snapshot.as_ref().map(|devices| &devices[index]);
+        registered[index] = show_icon(hwnd, index, reading, registered[index]);
+    }
+    REGISTERED.set(registered);
+}
+
+unsafe fn show_icon(
+    hwnd: win::Handle,
+    index: usize,
+    reading: Option<&Reading>,
+    registered: bool,
+) -> bool {
+    let name = DEVICES[index].name;
+    let glyph = DEVICES[index].glyph;
+    let mut data = icon_data(hwnd, index);
+    data.uFlags = win::NIF_MESSAGE | win::NIF_ICON | win::NIF_TIP | win::NIF_SHOWTIP;
+    data.uCallbackMessage = WM_TRAY;
+    let percent = reading.and_then(|r| r.percent);
+    let charging = reading.and_then(|r| r.charging).unwrap_or(false);
+    data.hIcon = icon_for(glyph, percent, charging);
+    if win::bad_handle(data.hIcon) {
+        logln!(
+            "[tray] {name}: HICON creation FAILED for {percent:?} (err {})",
+            win::GetLastError()
+        );
+    }
+    if let Some(reading) = reading {
         let mut tip = format!("{name} · {}", reading.summary());
-        if matches!(glyph, Glyph::Gamepad)
-            || (*name == crate::mchose::NAME && reading.percent.is_none())
-        {
+        let needs_detail = matches!(glyph, Glyph::Gamepad)
+            || (name == crate::mchose::NAME && reading.percent.is_none());
+        if needs_detail {
             tip.push('\n');
             tip.push_str(&reading.detail);
         }
         write_wide(&mut data.szTip, &tip);
-        let updated = win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
-        if updated == 0 {
-            logln!(
-                "[tray] {name}: NIM_MODIFY FAILED (err {})",
-                win::GetLastError()
-            );
-        }
         logln!("[tray] {name}: {} [{}]", reading.summary(), reading.detail);
+    } else {
+        write_wide(&mut data.szTip, &format!("{name} · 读取中"));
     }
-}
-
-unsafe fn add_icon(hwnd: win::Handle, id: u32, glyph: Glyph, name: &str) {
-    let mut data: win::NotifyIconDataW = std::mem::zeroed();
-    data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
-    data.hWnd = hwnd;
-    data.uID = id;
-    data.uFlags = win::NIF_MESSAGE | win::NIF_ICON | win::NIF_TIP | win::NIF_SHOWTIP;
-    data.uCallbackMessage = WM_TRAY;
-    let placeholder = icon_for(glyph, None, false);
-    data.hIcon = placeholder;
-    if win::bad_handle(placeholder) {
-        logln!(
-            "[tray] icon {id} {name}: HICON creation FAILED (err {})",
-            win::GetLastError()
-        );
+    // Explorer may have restarted since the last successful registration.
+    if registered && win::Shell_NotifyIconW(win::NIM_MODIFY, &data) != 0 {
+        return true;
     }
-    write_wide(&mut data.szTip, &format!("{name} · 读取中"));
     let added = win::Shell_NotifyIconW(win::NIM_ADD, &data);
     data.uTimeoutOrVersion = win::NOTIFYICON_VERSION_4;
-    let versioned = win::Shell_NotifyIconW(win::NIM_SETVERSION, &data);
+    let versioned = added != 0 && win::Shell_NotifyIconW(win::NIM_SETVERSION, &data) != 0;
     logln!(
-        "[tray] icon {id} {name}: NIM_ADD={} NIM_SETVERSION={} err={}",
+        "[tray] icon {} {name}: NIM_ADD={} NIM_SETVERSION={versioned} err={}",
+        data.uID,
         added != 0,
-        versioned != 0,
         win::GetLastError()
     );
+    // A transient shell error doesn't prove that the old icon disappeared.
+    registered || added != 0
 }
 
 unsafe fn show_menu(hwnd: win::Handle) {
@@ -187,14 +197,15 @@ unsafe fn show_menu(hwnd: win::Handle) {
         Ok(guard) => guard.clone(),
         Err(_) => None,
     };
-    for (index, (name, glyph)) in DEVICES.iter().enumerate() {
+    for (index, device) in DEVICES.iter().enumerate() {
+        let name = device.name;
         let text = match &snapshot {
             Some(devices) => format!("{name}: {}", devices[index].summary()),
             None => format!("{name}: 读取中"),
         };
         let wide = util::to_wide(&text);
         win::AppendMenuW(menu, win::MF_STRING | win::MF_GRAYED, 0, wide.as_ptr());
-        if matches!(glyph, Glyph::Gamepad) {
+        if matches!(device.glyph, Glyph::Gamepad) {
             if let Some(devices) = &snapshot {
                 let detail = util::to_wide(&devices[index].detail);
                 win::AppendMenuW(menu, win::MF_STRING | win::MF_GRAYED, 0, detail.as_ptr());
@@ -254,7 +265,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_SNAPSHOT => {
-            apply_snapshot(hwnd);
+            sync_icons(hwnd);
             0
         }
         win::WM_TIMER => {
@@ -266,12 +277,10 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         win::WM_DESTROY => {
-            for id in 1..=DEVICES.len() {
-                let mut data: win::NotifyIconDataW = std::mem::zeroed();
-                data.cbSize = size_of::<win::NotifyIconDataW>() as u32;
-                data.hWnd = hwnd;
-                data.uID = id as u32;
-                win::Shell_NotifyIconW(win::NIM_DELETE, &data);
+            for (index, registered) in REGISTERED.get().into_iter().enumerate() {
+                if registered {
+                    win::Shell_NotifyIconW(win::NIM_DELETE, &icon_data(hwnd, index));
+                }
             }
             win::KillTimer(hwnd, 1);
             win::PostQuitMessage(0);
@@ -348,12 +357,10 @@ pub fn run(open_panel: bool) -> i32 {
             return 1;
         }
         log_tray_startup_notes();
-        for (index, (name, glyph)) in DEVICES.iter().enumerate() {
-            add_icon(hwnd, (index + 1) as u32, *glyph, name);
-        }
+        sync_icons(hwnd);
         logln!(
             "[tray] {} icons added, polling every {} ms",
-            DEVICES.len(),
+            REGISTERED.get().iter().filter(|&&added| added).count(),
             POLL_MS
         );
         win::SetTimer(hwnd, 1, POLL_MS, ptr::null());

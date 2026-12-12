@@ -68,7 +68,7 @@ $env:BATTERY_VIEWER_ICON_STYLE = 'ring'   # badge | ring | capsule | device（�
 
 ## 单实例与跨进程互斥
 
-- 托盘是**单实例**：第二次启动立即退出，只在日志里留一行 `another tray instance is already running; exiting`，不会出现两套图标。
+- 托盘是**单实例**。重复启动不会创建第二套图标。如果已隐藏全部图标，再次运行程序会打开已有进程的控制面板。
 - G703 的 HID++ 通道**跨进程互斥**（命名互斥量 `Local\2.4G-battery-viewer-hidpp`，最多等 8 秒）：托盘正在轮询时再跑 `once` / `probe`，读取会排队，不会互相偷走应答报文。这一条修的是实测到的假故障——两个进程同时读同一个 HID 集合时，会出现「版本查询有应答、三个电量特性却全部查不到」，并让 57% 假性掉成「未连接」。
 
 ## 运行
@@ -89,7 +89,7 @@ target\release\battery-viewer.exe icon-preview docs\icon-preview.bmp
 
 托盘行为：
 
-- 四个图标各自显示设备电量。默认 `device` 样式在 G703 和 K7 的鼠标机身、K02BS 的耳罩、八爪鱼 4 的手柄机身内填充电量。悬停可查看设备名和百分比。
+- 默认显示四个设备的电量图标，可在控制面板中分别隐藏。默认 `device` 样式在 G703 和 K7 的鼠标机身、K02BS 的耳罩、八爪鱼 4 的手柄机身内填充电量。悬停可查看设备名和百分比。
 - 颜色：≥50% 绿、20–49% 黄、<20% 红、读不到为灰
 - 左键单击立即刷新，右键菜单显示四台设备的电量、立即刷新、控制面板和退出
 - 后台每 10 秒轮询一次，轮询跑在独立线程，不阻塞消息循环
@@ -125,9 +125,13 @@ Windows 11 默认会把新的通知区图标折叠进「隐藏的图标」面板
 - **原生 DInput 通路（已实现，尚未本机实测）**：仅查询 `04B4:2412` 的 `MI_02` / `0xFFA0` 集合，发送 `05 EC`，按同一档位协议解析。协议依据为 [Apex 4 实测](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/docs/protocol.md)、[档位解析参考](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/SpaceStation/App/Views.swift)、[4.x 本地服务接口参考](https://github.com/JKWTCN/BatteryMonitor/blob/master/src/providers/xbox/FlydigiControllerReader.cpp)；实现未复制上述项目代码。
 - 普通运行不切换连接模式或接管按键映射，不安装、更新或修改驱动启动配置。蓝牙通路未适配。
 
-## 控制面板与开机自启
+## 控制面板、托盘图标与开机自启
 
-右键单击任一设备的托盘图标，选择 **控制面板…**。勾选 **开机自动启动** 后，当前用户下次登录 Windows 时程序会静默运行。取消勾选即可关闭自启。修改立即生效，关闭面板不影响托盘运行。要结束本次运行，请在托盘菜单中选择 **退出**。
+右键单击任一设备的托盘图标，选择 **控制面板…**。在 **托盘图标** 中勾选或取消勾选 G703、K02BS、八爪鱼 4 和迈从 K7，即可分别显示或隐藏对应图标。设置立即生效，保存在当前用户的 `%LOCALAPPDATA%\2.4G-battery-viewer\hidden-icons.txt`。隐藏图标后，电量仍会更新，右键菜单仍显示四台设备的读数。
+
+**全部隐藏后**，关闭面板会让程序继续在后台运行。再次双击程序即可重新打开控制面板。若程序已经退出，可运行 `battery-viewer.exe panel` 直接打开面板。点击面板里的 **退出程序** 或托盘菜单里的 **退出** 可结束本次运行。
+
+勾选 **开机自动启动** 后，当前用户下次登录 Windows 时程序会静默运行。取消勾选即可关闭自启。
 
 面板管理当前用户启动文件夹（`shell:startup`）中的 `2.4G Battery Viewer.lnk`，每次打开时读取快捷方式的实际状态。已有同名快捷方式指向当前 exe 且不带参数时，面板会显示已勾选。若同名文件指向其他程序或带有自定义参数，面板会提示冲突并保留原文件。
 
@@ -244,6 +248,7 @@ python -B -m unittest discover -s tools -p "test_report_dump.py" -v
 | `src/bt.rs` | 蓝牙电量：BTHPORT 配对身份、完整 devnode 匹配、SetupAPI 电量属性、蓝牙连接状态与 `bt-probe` 诊断 |
 | `src/icon.rs` | 程序绘制托盘图标（32 bpp DIB → HICON） |
 | `src/tray.rs` | 通知区窗口、设备图标、右键菜单、10 秒轮询线程 |
+| `src/tray_icons.rs` | 设备名称、图标类型与当前用户的图标显示设置 |
 | `src/panel.rs` / `src/panel.rc` | 原生控制面板窗口与复选框 |
 | `src/startup.rs` | 通过 Windows Shell 管理当前用户的自启快捷方式 |
 | `src/preview.rs` | 图标预览图导出（BMP） |

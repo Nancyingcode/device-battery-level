@@ -49,6 +49,7 @@ mod preview;
 mod probe;
 mod startup;
 mod tray;
+mod tray_icons;
 mod util;
 mod win;
 
@@ -95,7 +96,7 @@ fn main() {
             let open_panel = mode == "panel";
             if let Some(_instance) = instance::Guard::acquire(TRAY_INSTANCE, 0) {
                 tray::run(open_panel)
-            } else if open_panel {
+            } else if open_panel || tray_icons::all_hidden() {
                 tray::open_existing_panel()
             } else {
                 logln!("[tray] another tray instance is already running; exiting");

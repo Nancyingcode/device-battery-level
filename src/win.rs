@@ -604,6 +604,7 @@ unsafe extern "system" {
         param: isize,
     ) -> Handle;
     pub fn IsDialogMessageW(hwnd: Handle, message: *mut Msg) -> i32;
+    pub fn GetParent(hwnd: Handle) -> Handle;
     pub fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
     pub fn SetDlgItemTextW(hwnd: Handle, id: i32, text: *const u16) -> i32;
     pub fn CheckDlgButton(hwnd: Handle, id: i32, checked: u32) -> i32;
