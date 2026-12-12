@@ -30,18 +30,6 @@ impl Guard {
             None
         }
     }
-
-    /// Non-blocking existence test: true when another process created the name.
-    pub fn is_held(name: &str) -> bool {
-        let wide = util::to_wide(name);
-        let handle = unsafe { win::CreateMutexW(ptr::null(), 0, wide.as_ptr()) };
-        if win::bad_handle(handle) {
-            return false;
-        }
-        let taken = unsafe { win::GetLastError() } == win::ERROR_ALREADY_EXISTS;
-        unsafe { win::CloseHandle(handle) };
-        taken
-    }
 }
 
 impl Drop for Guard {

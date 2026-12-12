@@ -2,6 +2,7 @@
 
 use crate::battery::{self, Reading};
 use crate::icon::{self, Glyph};
+use crate::panel;
 use crate::util;
 use crate::win;
 use std::mem::size_of;
@@ -16,6 +17,8 @@ const WM_CONTEXTMENU: u32 = 0x007B;
 const NIN_SELECT: u32 = 0x0400;
 const ID_EXIT: usize = 1;
 const ID_REFRESH: usize = 100;
+const ID_PANEL: usize = 101;
+const TRAY_CLASS: &str = "BatteryViewerTrayWnd";
 const POLL_MS: u32 = 10_000;
 
 const DEVICES: [(&str, Glyph); 4] = [
@@ -202,6 +205,8 @@ unsafe fn show_menu(hwnd: win::Handle) {
     win::AppendMenuW(menu, win::MF_SEPARATOR, 0, separator.as_ptr());
     let refresh = util::to_wide("立即刷新");
     win::AppendMenuW(menu, win::MF_STRING, ID_REFRESH, refresh.as_ptr());
+    let settings = util::to_wide("控制面板…");
+    win::AppendMenuW(menu, win::MF_STRING, ID_PANEL, settings.as_ptr());
     let quit = util::to_wide("退出");
     win::AppendMenuW(menu, win::MF_STRING, ID_EXIT, quit.as_ptr());
 
@@ -218,11 +223,16 @@ unsafe fn show_menu(hwnd: win::Handle) {
         ptr::null(),
     );
     win::DestroyMenu(menu);
-    match command as usize {
+    menu_command(hwnd, command as usize);
+}
+
+unsafe fn menu_command(hwnd: win::Handle, command: usize) {
+    match command {
         ID_EXIT => {
             win::DestroyWindow(hwnd);
         }
         ID_REFRESH => request_refresh(hwnd as usize),
+        ID_PANEL => panel::show(hwnd),
         _ => {}
     }
 }
@@ -252,13 +262,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         win::WM_COMMAND => {
-            match wparam & 0xFFFF {
-                ID_EXIT => {
-                    win::DestroyWindow(hwnd);
-                }
-                ID_REFRESH => request_refresh(hwnd as usize),
-                _ => {}
-            }
+            menu_command(hwnd, wparam & 0xFFFF);
             0
         }
         win::WM_DESTROY => {
@@ -278,8 +282,7 @@ unsafe extern "system" fn wnd_proc(
 }
 
 /// Startup self-check: records what the tray needs and what it cannot verify.
-/// The app never writes the registry or a system setting; when Windows folds
-/// the icons, only the user promotes them.
+/// When Windows folds the icons, only the user promotes them.
 fn log_tray_startup_notes() {
     logln!(
         "[tray] self-check: style {} · render {} px (system tray slot {} px) · devices {} · poll {} ms",
@@ -294,10 +297,22 @@ fn log_tray_startup_notes() {
     );
 }
 
-pub fn run() -> i32 {
+pub fn open_existing_panel() -> i32 {
+    unsafe {
+        let class_name = util::to_wide(TRAY_CLASS);
+        let hwnd = win::FindWindowW(class_name.as_ptr(), ptr::null());
+        if hwnd.is_null() || win::PostMessageW(hwnd, win::WM_COMMAND, ID_PANEL, 0) == 0 {
+            logln!("[tray] could not reach the running tray to open the panel");
+            return 1;
+        }
+    }
+    0
+}
+
+pub fn run(open_panel: bool) -> i32 {
     unsafe {
         let instance = win::GetModuleHandleW(ptr::null());
-        let class_name = util::to_wide("BatteryViewerTrayWnd");
+        let class_name = util::to_wide(TRAY_CLASS);
         let window_class = win::WndClassW {
             style: 0,
             lpfnWndProc: Some(wnd_proc),
@@ -343,12 +358,18 @@ pub fn run() -> i32 {
         );
         win::SetTimer(hwnd, 1, POLL_MS, ptr::null());
         request_refresh(hwnd as usize);
+        if open_panel {
+            panel::show(hwnd);
+        }
 
         let mut message: win::Msg = std::mem::zeroed();
         loop {
             let result = win::GetMessageW(&mut message, ptr::null_mut(), 0, 0);
             if result <= 0 {
                 break;
+            }
+            if panel::handle_message(&mut message) {
+                continue;
             }
             win::TranslateMessage(&message);
             win::DispatchMessageW(&message);

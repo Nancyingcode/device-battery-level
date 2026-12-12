@@ -29,7 +29,9 @@ pub const ERROR_ALREADY_EXISTS: u32 = 183;
 
 pub const WM_NULL: u32 = 0x0000;
 pub const WM_DESTROY: u32 = 0x0002;
+pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_INITDIALOG: u32 = 0x0110;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_LBUTTONUP: u32 = 0x0202;
@@ -47,6 +49,7 @@ pub const TPM_LEFTALIGN: u32 = 0x0000;
 
 pub const WS_OVERLAPPED: u32 = 0x0000_0000;
 pub const SW_HIDE: i32 = 0;
+pub const SW_SHOW: i32 = 5;
 
 pub const NIM_ADD: u32 = 0x0000_0000;
 pub const NIM_MODIFY: u32 = 0x0000_0001;
@@ -568,6 +571,7 @@ unsafe extern "system" {
     pub fn SetProcessDpiAwarenessContext(value: isize) -> i32;
     pub fn SetProcessDPIAware() -> i32;
     pub fn RegisterClassW(wc: *const WndClassW) -> u16;
+    pub fn FindWindowW(class: *const u16, title: *const u16) -> Handle;
     pub fn CreateWindowExW(
         ex_style: u32,
         class: *const u16,
@@ -592,6 +596,19 @@ unsafe extern "system" {
     pub fn KillTimer(hwnd: Handle, id: usize) -> i32;
     pub fn DestroyWindow(hwnd: Handle) -> i32;
     pub fn ShowWindow(hwnd: Handle, cmd: i32) -> i32;
+    pub fn CreateDialogParamW(
+        instance: Handle,
+        template: *const u16,
+        owner: Handle,
+        procedure: WndProc,
+        param: isize,
+    ) -> Handle;
+    pub fn IsDialogMessageW(hwnd: Handle, message: *mut Msg) -> i32;
+    pub fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
+    pub fn SetDlgItemTextW(hwnd: Handle, id: i32, text: *const u16) -> i32;
+    pub fn CheckDlgButton(hwnd: Handle, id: i32, checked: u32) -> i32;
+    pub fn IsDlgButtonChecked(hwnd: Handle, id: i32) -> u32;
+    pub fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
     pub fn CreatePopupMenu() -> Handle;
     pub fn AppendMenuW(menu: Handle, flags: u32, id: usize, item: *const u16) -> i32;
     pub fn TrackPopupMenu(
@@ -825,8 +842,7 @@ fn hkey_current_user() -> Handle {
 }
 
 /// Which taskbar the notification area draws on: `Some(true)` when Windows is in
-/// light mode (`SystemUsesLightTheme`). Read-only on purpose: the app still
-/// writes no registry key and changes no system setting.
+/// light mode (`SystemUsesLightTheme`).
 pub fn light_taskbar() -> Option<bool> {
     let path =
         crate::util::to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
