@@ -46,7 +46,11 @@ fn paths() -> Result<(PathBuf, PathBuf), String> {
 // Startup folder entirely out of the test binary's read and write paths.
 #[cfg(test)]
 pub(crate) fn paths() -> Result<(PathBuf, PathBuf), String> {
-    let dir = std::env::temp_dir().join(format!("battery-viewer-panel-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "battery-viewer-panel-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     Ok((dir.join(SHORTCUT_NAME), std::env::current_exe().unwrap()))
 }
 
