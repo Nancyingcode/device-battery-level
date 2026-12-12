@@ -9,6 +9,7 @@
 //!
 //! Modes:
 //!   tray (default)   notification-area icons, one per device (no console)
+//!   panel            open the tray application's control panel
 //!   once             read all devices once and print the result
 //!   apex4-probe      query Flydigi Apex 4 identity and battery
 //!   k7-probe         query MCHOSE K7 V2 Ultra+ receiver identity and battery
@@ -43,8 +44,10 @@ mod k02bs;
 mod log;
 mod logi;
 mod mchose;
+mod panel;
 mod preview;
 mod probe;
+mod startup;
 mod tray;
 mod util;
 mod win;
@@ -72,8 +75,7 @@ fn main() {
         _ => "tray",
     };
 
-    // Tray mode must stay completely silent: no console is created for it.
-    if mode != "tray" {
+    if !matches!(mode.as_str(), "tray" | "panel") {
         console::attach_for_cli();
     }
 
@@ -82,7 +84,7 @@ fn main() {
     }
 
     let code = match mode.as_str() {
-        "tray" => {
+        "tray" | "panel" => {
             // Per-monitor DPI awareness: without it Windows reports 96 DPI and
             // the tray icon is rendered at the wrong size on a scaled display.
             unsafe {
@@ -90,12 +92,14 @@ fn main() {
                     win::SetProcessDPIAware();
                 }
             }
-            if instance::Guard::is_held(TRAY_INSTANCE) {
+            let open_panel = mode == "panel";
+            if let Some(_instance) = instance::Guard::acquire(TRAY_INSTANCE, 0) {
+                tray::run(open_panel)
+            } else if open_panel {
+                tray::open_existing_panel()
+            } else {
                 logln!("[tray] another tray instance is already running; exiting");
                 0
-            } else {
-                let _instance = instance::Guard::acquire(TRAY_INSTANCE, 0);
-                tray::run()
             }
         }
         "once" => {
@@ -192,7 +196,7 @@ fn main() {
         }
         other => {
             logln!(
-                "unknown mode '{other}'; modes: tray, once, probe, apex4-probe, k7-probe, listen <secs>, vendor-probe, k02bs-scan, k02bs-caps, k02bs-query, bt-probe, icon-preview [path]"
+                "unknown mode '{other}'; modes: tray, panel, once, probe, apex4-probe, k7-probe, listen <secs>, vendor-probe, k02bs-scan, k02bs-caps, k02bs-query, bt-probe, icon-preview [path]"
             );
             2
         }

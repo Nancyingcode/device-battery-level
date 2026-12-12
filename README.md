@@ -1,6 +1,6 @@
 # 2.4G Battery Viewer
 
-任务栏（通知区）小工具：为本机的 2.4 GHz 无线设备各显示**一个独立图标**，默认通过鼠标机身、耳机耳罩和手柄机身的内部填充显示电量，悬浮提示可查看百分比。Rust 编写，不依赖第三方 crate，Win32 绑定（kernel32 / hid / setupapi / user32 / gdi32 / shell32）全部手写。
+任务栏（通知区）小工具：为本机的 2.4 GHz 无线设备各显示**一个独立图标**，默认通过鼠标机身、耳机耳罩和手柄机身的内部填充显示电量，悬浮提示可查看百分比。Rust 编写，不依赖第三方 crate，Win32 绑定全部手写。
 
 ## 本机实测结果
 
@@ -23,7 +23,7 @@ pwsh -File build.ps1 build             # debug
 pwsh -File build.ps1 build --release   # release
 ```
 
-本机 `link.exe` 不在 PATH，`build.ps1` 会自动把 MSVC 工具集（`VC\Tools\MSVC\14.51.36231`）与 Windows SDK（`10.0.26100.0`）挂到 `PATH`/`INCLUDE`/`LIB` 后调用 cargo。
+本机 `link.exe` 不在 PATH，`build.ps1` 会自动把 MSVC 工具集（`VC\Tools\MSVC\14.51.36231`）与 Windows SDK（`10.0.26100.0`）挂到 `PATH`/`INCLUDE`/`LIB` 后调用 cargo。`build.rs` 使用 SDK 的 `rc.exe` 将原生控制面板编入 exe。
 
 ## 不弹控制台窗口
 
@@ -75,6 +75,7 @@ $env:BATTERY_VIEWER_ICON_STYLE = 'ring'   # badge | ring | capsule | device（�
 
 ```powershell
 target\release\battery-viewer.exe                 # 托盘模式（默认）
+target\release\battery-viewer.exe panel           # 打开控制面板，复用已有托盘进程
 target\release\battery-viewer.exe once            # 读一次并打印四台设备
 target\release\battery-viewer.exe k7-probe        # 迈从 2.4G 接收器能力、设备信息回包和电量
 target\release\battery-viewer.exe apex4-probe     # 飞智接口与电量来源诊断
@@ -90,7 +91,7 @@ target\release\battery-viewer.exe icon-preview docs\icon-preview.bmp
 
 - 四个图标各自显示设备电量。默认 `device` 样式在 G703 和 K7 的鼠标机身、K02BS 的耳罩、八爪鱼 4 的手柄机身内填充电量。悬停可查看设备名和百分比。
 - 颜色：≥50% 绿、20–49% 黄、<20% 红、读不到为灰
-- 左键单击立即刷新，右键菜单显示四台设备的电量、立即刷新和退出
+- 左键单击立即刷新，右键菜单显示四台设备的电量、立即刷新、控制面板和退出
 - 后台每 10 秒轮询一次，轮询跑在独立线程，不阻塞消息循环
 - 日志：`logs\tray-<时间戳>.log`
 
@@ -124,9 +125,13 @@ Windows 11 默认会把新的通知区图标折叠进「隐藏的图标」面板
 - **原生 DInput 通路（已实现，尚未本机实测）**：仅查询 `04B4:2412` 的 `MI_02` / `0xFFA0` 集合，发送 `05 EC`，按同一档位协议解析。协议依据为 [Apex 4 实测](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/docs/protocol.md)、[档位解析参考](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/SpaceStation/App/Views.swift)、[4.x 本地服务接口参考](https://github.com/JKWTCN/BatteryMonitor/blob/master/src/providers/xbox/FlydigiControllerReader.cpp)；实现未复制上述项目代码。
 - 普通运行不切换连接模式或接管按键映射，不安装、更新或修改驱动启动配置。蓝牙通路未适配。
 
-## 开机自启
+## 控制面板与开机自启
 
-`Win+R` → 输入 `shell:startup` → 回车，把 `battery-viewer.exe` 的快捷方式放进打开的文件夹。
+右键单击任一设备的托盘图标，选择 **控制面板…**。勾选 **开机自动启动** 后，当前用户下次登录 Windows 时程序会静默运行。取消勾选即可关闭自启。修改立即生效，关闭面板不影响托盘运行。要结束本次运行，请在托盘菜单中选择 **退出**。
+
+面板管理当前用户启动文件夹（`shell:startup`）中的 `2.4G Battery Viewer.lnk`，每次打开时读取快捷方式的实际状态。已有同名快捷方式指向当前 exe 且不带参数时，面板会显示已勾选。若同名文件指向其他程序或带有自定义参数，面板会提示冲突并保留原文件。
+
+移动程序前请先取消勾选，移到新位置后再启用。若选择 `target\release` 下的程序，`cargo clean` 会移除启动目标。若曾在 Windows 的“启动应用”中单独禁用该项，还需在系统设置中重新启用。
 
 ## K02BS 的限制（如实说明）
 
@@ -205,7 +210,7 @@ USB ETW 实测（2026-10-31，`tools/etw-usb-capture.ps1`，含只读热场 + �
 
 - G703 的百分比来自电压估算，满电附近与低电区间的误差会比中段大。
 - G703 静止一段时间后会休眠，接收器通道会短暂无应答：程序每次发现跑 2 轮、单次等 900 ms；仍然失败时保留最近一次读数并以 `≈57%` 显示（最长保留 30 分钟），不会在两台设备之间来回跳成「未连接」。
-- 托盘启动会做一次自检并写日志：图标绘制尺寸、`NIM_ADD` / `NIM_SETVERSION` 结果、HICON 创建是否成功、以及图标被折叠时的提示。程序**不写注册表、不改系统设置**，固定图标由用户自己在系统设置里打开。
+- 托盘启动会做一次自检并写日志：图标绘制尺寸、`NIM_ADD` / `NIM_SETVERSION` 结果、HICON 创建是否成功、以及图标被折叠时的提示。程序不写注册表，固定图标由用户自己在系统设置里打开。
 - `vendor-probe`（旧实现）那 9 个候选帧的「零应答」结论**已作废**：旧代码在 `WriteFile` 返回失败时直接跳过，帧从未离开本机，被拒的原因是首字节不是 hidclass 认的 report id。真实写入结果以 `k02bs-scan` 为准。
 - `k02bs-scan` 是当前诊断入口：打印 HID caps，尝试读取原始报告描述符，按能力表中的 report id 查询 `GET_REPORT(INPUT)`，丢弃 report id 不匹配的返回；声明了 Feature 时再查询 Feature，并被动监听 2 秒。**默认不发送输出报文**。`K02BS_SCAN_WRITE=1` 会启用遗留试写与候选帧实验，命令含义未验证，不建议使用。
 - 如果接收器整体被拔掉，程序会立刻显示「未连接」，不会用旧数据充数。
@@ -239,6 +244,8 @@ python -B -m unittest discover -s tools -p "test_report_dump.py" -v
 | `src/bt.rs` | 蓝牙电量：BTHPORT 配对身份、完整 devnode 匹配、SetupAPI 电量属性、蓝牙连接状态与 `bt-probe` 诊断 |
 | `src/icon.rs` | 程序绘制托盘图标（32 bpp DIB → HICON） |
 | `src/tray.rs` | 通知区窗口、设备图标、右键菜单、10 秒轮询线程 |
+| `src/panel.rs` / `src/panel.rc` | 原生控制面板窗口与复选框 |
+| `src/startup.rs` | 通过 Windows Shell 管理当前用户的自启快捷方式 |
 | `src/preview.rs` | 图标预览图导出（BMP） |
 | `src/probe.rs` | 能力探测与被动监听 |
 | `src/log.rs` / `src/util.rs` | 日志（stdout + `logs\*.log`）、UTF-16 与十六进制工具 |
